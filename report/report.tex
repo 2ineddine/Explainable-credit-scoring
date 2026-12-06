@@ -1,0 +1,215 @@
+% Results note. Build: make report (pipeline step 6, then latexmk).
+% Every number in the text is \R{key}, written by step 6 from the saved models.
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{libertine}
+\usepackage[libertine]{newtxmath}
+\usepackage[a4paper, margin=2.25cm]{geometry}  % text width 16.5 cm, the width of the figures
+\usepackage{microtype, booktabs, graphicx, xcolor, enumitem, tabularx}
+\usepackage[font=small, labelfont={sf,bf}, skip=4pt]{caption}
+\usepackage[round]{natbib}
+\usepackage[hidelinks]{hyperref}
+\usepackage{titlesec}
+\usepackage{needspace}
+
+\definecolor{muted}{HTML}{666666}
+\titleformat{\section}{\sffamily\bfseries\large}{\thesection}{0.8em}{}
+\titlespacing*{\section}{0pt}{1.8ex}{0.8ex}
+\setlength{\parskip}{0.5ex}
+\setlist{nosep, leftmargin=1.2em, topsep=0.3ex}
+\renewcommand{\topfraction}{0.85}   % two figures may share the top of a page
+\renewcommand{\textfraction}{0.1}
+
+\input{generated/numbers.tex}
+\newcommand{\R}[1]{\ifcsname r@#1\endcsname\csname r@#1\endcsname\else\errmessage{Unknown result: #1}\fi}
+
+\begin{document}
+
+\noindent{\sffamily
+{\LARGE\bfseries Credit default risk: a scorecard against\\[2pt] machine-learning challengers}\par\vspace{6pt}
+{\color{muted} Results note \,·\, Home Credit Default Risk data \,·\, December 2026}\par}
+\vspace{12pt}
+
+\noindent\textbf{Summary.}
+Three gradient-boosted tree models, blended, rank the applicants of an untouched test split
+with an AUC of \R{blend.auc} (Gini \R{blend.gini}), against \R{scorecard.auc}
+(Gini \R{scorecard.gini}) for a logistic scorecard on \R{scorecard.characteristics}
+characteristics. The difference of \R{delta.scorecard} AUC is far outside sampling noise
+(paired 95\% interval \R{delta.scorecard_ci}). In lending terms, when the \R{approval.rate}
+of applicants with the lowest PD are approved, those chosen by the blend default at a rate of
+\R{approval.blend.bad_rate}, against \R{approval.scorecard.bad_rate} with the scorecard. Both
+models are well calibrated. A neural network trained as a fourth challenger reaches
+\R{neural_net.auc} and receives no weight in the blend.
+
+\section{Data and protocol}
+
+The data are the 307,511 labelled loan applications of the Kaggle \emph{Home Credit Default
+Risk} competition, with six tables of credit history: credit bureau records, previous
+applications, instalments, and point-of-sale and card balances. The outcome flags payment
+difficulties (a payment more than $X$ days late on one of the first $Y$ instalments, with $X$
+and $Y$ undisclosed), not the regulatory 90-days-past-due definition of default. Each history
+table is aggregated to one row per applicant, which gives \R{data.inputs} model inputs:
+affordability ratios, utilisation, late payments, recent demand for credit, and the three
+external credit scores. Gender and the weekday and hour of application are excluded from the
+inputs and kept for the fairness analysis.
+
+Applicants are split at random, stratified on the outcome: \R{data.train} for training,
+\R{data.valid} for validation and \R{data.test} for test, with a default rate of
+\R{data.default_rate}. Validation serves early stopping, the blend weights and every model
+choice. The test split is scored once, for the figures below. Intervals are 95\% percentile
+bootstrap intervals over \R{bootstrap.resamples} resamples of the test split. Every model is
+scored on the same resamples, so differences between models are paired.
+
+\section{Models}
+
+\begin{table}[h]
+\small
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+Model & Specification \\
+\midrule
+Scorecard & Weight-of-evidence bins: at most six per characteristic, each with at least 5\% of
+  applicants, monotonic default rate for numeric characteristics. At most 20 characteristics,
+  each with an Information Value between 0.02 and 0.8 and a correlation below 0.7 with the
+  others. Logistic regression, from which characteristics with a coefficient of the wrong sign
+  are removed. Scaled to 600 points at odds of 50:1, with 20 points to double the odds. \\
+LightGBM, XGBoost, CatBoost & Gradient-boosted trees, stopped after 200 trees without
+  improvement of the validation log loss. No class weights, so the PDs stay calibrated. \\
+Neural network & Multi-layer perceptron (256 and 128 units, L2 penalty), stopped after four
+  epochs without improvement of the validation log loss. Rank-gauss inputs, one flag per block
+  of features missing together, one-hot categories. \\
+Blend & Weighted mean of the four challengers' PDs. The weights come from ensemble selection
+  \citep{caruana}: 20 greedy picks, with replacement, of the model that most lowers the
+  validation log loss of the mean. Result: LightGBM \R{weight.lightgbm}, XGBoost
+  \R{weight.xgboost}, CatBoost \R{weight.catboost}, neural network 0\%. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Results}
+
+\begin{table}[h]
+\small
+\centering
+\caption{Test split (\R{data.test} applicants). Best value of each column in bold. ECE:
+  expected calibration error, the size-weighted mean gap between predicted and observed default
+  rates over the deciles of PD. Train $-$ valid: AUC gap, a measure of overfitting.}
+\label{tab:results}
+\begin{tabular}{@{}lrcrrrrrr@{}}
+\toprule
+Model & AUC & 95\% interval & Gini & KS & Brier & ECE & Train $-$ valid & Inputs \\
+\midrule
+\ResultsRows
+\bottomrule
+\end{tabular}
+\end{table}
+
+The three boosting models are interchangeable (Table~\ref{tab:results}). Their AUCs lie
+within 0.001 of one another and their intervals overlap almost entirely. Blending them adds
+\R{delta.best} AUC over the best single model chosen on validation, \R{best_single} (paired
+interval \R{delta.best_ci}). The gain is real but small next to the \R{delta.gini_points}
+Gini points that separate the blend from the scorecard.
+
+Figure~\ref{fig:decision}a turns the ranking into a lending decision. When the
+\R{approval.rate} of applicants with the lowest PD are approved, those chosen by the blend
+default at a rate of \R{approval.blend.bad_rate} and those chosen by the scorecard at
+\R{approval.scorecard.bad_rate}, \R{approval.reduction} fewer defaults for the same volume.
+Put the other way, the blend refuses \R{approval.blend.refused_defaults} of the applicants who
+go on to default, the scorecard \R{approval.scorecard.refused_defaults}. The curves meet at
+full approval, at the portfolio rate of \R{data.default_rate}.
+
+Both models are calibrated without any post-hoc adjustment (Figure~\ref{fig:decision}b). The
+ECE is \R{scorecard.ece} for the scorecard and \R{blend.ece} for the blend, and the
+Hosmer--Lemeshow test rejects neither ($p$ = \R{scorecard.hl_p} and \R{blend.hl_p}). Two
+choices account for this: no class weights, and early stopping on the log loss, a proper
+scoring rule, rather than on the AUC.
+
+The boosting models fit their training applicants much better than new ones, with a
+train $-$ valid gap of \R{catboost.gap} to \R{lightgbm.gap} AUC, as expected of ensembles of
+900 to 1,600 trees. The gap does not bias the reported figures: for every model, validation
+and test AUC differ by at most 0.0021. The scorecard and the penalised network show no gap. Early
+stopping (Figure~\ref{fig:training}) kept \R{lightgbm.kept} trees for LightGBM,
+\R{xgboost.kept} for XGBoost and \R{catboost.kept} for CatBoost, and epoch \R{neural_net.kept}
+of the network.
+
+The scorecard's strongest characteristics are the three external credit scores and two
+combinations of them, followed by employment length, the number of new bureau loans in the
+past year, the ratio of credit to goods price, occupation, and card utilisation
+(Figure~\ref{fig:scorecard}b). Each enters the decision as a fixed number of points per bin.
+
+\begin{figure}[tb]
+\centering
+\includegraphics[width=\textwidth]{generated/decision.pdf}
+\caption{Scorecard and blend on the test split. (a) Default rate among approved applicants
+  when the applicants with the lowest PD are approved first; the vertical line marks an
+  approval rate of \R{approval.rate}. (b) Mean predicted PD against observed default rate, by
+  decile of PD.}
+\label{fig:decision}
+\end{figure}
+
+\begin{figure}[tb]
+\centering
+\includegraphics[width=\textwidth]{generated/learning_curves.pdf}
+\caption{Validation log loss during training. Dots mark the trees (a) or the epoch (b) kept by
+  early stopping. Panel (a) is cut at the top: the first trees start far above.}
+\label{fig:training}
+\end{figure}
+
+\begin{figure}[tb]
+\centering
+\includegraphics[width=\textwidth]{generated/scorecard.pdf}
+\caption{The scorecard on the test split. (a) Points of applicants who repaid and who
+  defaulted, in 10-point bands. (b) Information Value of the strongest characteristics on the
+  card.}
+\label{fig:scorecard}
+\end{figure}
+
+\section{Discussion}
+
+The challengers are clearly more accurate, by a margin that matters commercially. The
+scorecard has what they lack: it is a table of \R{scorecard.characteristics} characteristics
+and their points, so every decision can be recomputed by hand and every reason for a refusal
+read off the card. The blend uses \R{data.inputs} inputs and about 4,000 trees, and its
+decisions can only be explained after the fact, with attribution methods such as SHAP.
+Creditworthiness assessment of natural persons is a high-risk use under the EU AI Act
+(Annex~III), which requires human oversight and gives applicants a right to an explanation.
+Whether \R{delta.gini_points} Gini points justify the opacity is therefore a model-risk
+decision as much as a statistical one. A common middle course is to keep the scorecard for
+decisions and run the blend as a challenger that flags the cases where the two disagree.
+
+The neural network adds nothing to the blend. On its own it scores \R{neural_net.auc}, below
+every tree model, and its PDs move closely with the blend's (correlation
+\R{neural_net.corr_blend}), so ensemble selection never picks it. Its PDs are also the least
+calibrated of all six models (ECE \R{neural_net.ece}; Hosmer--Lemeshow $p$~\R{neural_net.hl_p}).
+This holds for the scikit-learn perceptron used here, without dropout, embeddings for
+categories or pretraining, and is consistent with the usual finding that trees lead on
+tabular data.
+
+\needspace{5\baselineskip}
+The results have four limits.
+\begin{itemize}
+\item \emph{No out-of-time test.} The data carry no application dates, so the split is random.
+  Performance on later applicants is likely lower, which is what drift monitoring must catch.
+\item \emph{Validation was used for choices}: early stopping, blend weights, and the network's
+  penalty, set after a pilot run overfitted. Validation figures are therefore slightly
+  optimistic. The test split informed no choice.
+\item \emph{No tuning.} Each boosting model ran with one hyperparameter setting, so the figures
+  are a floor. The winning Kaggle solutions reached about 0.806 AUC with hundreds of features and
+  stacked models, on the competition's own test applicants, so the figures do not compare
+  directly.
+\item \emph{Fairness not yet assessed.} Gender is not an input, but other inputs may proxy it.
+\end{itemize}
+
+Next come SHAP reason codes for each decision of the blend, set against the scorecard's points;
+approval and default rates by age band and gender; population-stability (PSI) monitoring against
+Kaggle's 48,744 unlabelled applicants; and a scoring API.
+
+\begin{thebibliography}{9}
+\setlength{\itemsep}{0pt}
+\small
+\bibitem[Caruana et al.(2004)]{caruana} R.~Caruana, A.~Niculescu-Mizil, G.~Crew and A.~Ksikes.
+  Ensemble selection from libraries of models. \emph{Proceedings of the 21st International
+  Conference on Machine Learning (ICML)}, 2004.
+\end{thebibliography}
+
+\end{document}

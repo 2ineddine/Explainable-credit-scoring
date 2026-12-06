@@ -1,0 +1,97 @@
+# Every parameter of the pipeline, in the order the steps use them.
+# Paths are relative to the project root.
+
+seed: 42
+
+# ---------------------------------------------------------------------------
+# Folders
+# ---------------------------------------------------------------------------
+paths:
+  raw: data/raw              # Kaggle CSVs, untouched
+  interim: data/interim      # the same tables as Parquet
+  processed: data/processed  # one row per applicant, and the split
+  models: artifacts/models
+  reports: artifacts/reports
+  logs: logs                 # live events for the dashboard
+  latex: report              # the results report (LaTeX), with its generated figures
+
+# ---------------------------------------------------------------------------
+# Steps 1-4: data
+# ---------------------------------------------------------------------------
+data:
+  kaggle_competition: home-credit-default-risk
+  id_col: SK_ID_CURR
+  target: TARGET
+  valid_size: 0.15           # early stopping and model choice
+  test_size: 0.15            # untouched until the final comparison
+
+features:
+  recent_window_days: 365    # "recent" behaviour: late payments in the last year, ...
+  n_partitions: 8            # aggregate the big tables in 8 slices of applicants (memory)
+
+# Kept in the data for the fairness check, never given to a model:
+# gender is protected by EU anti-discrimination law, and the weekday or hour of the
+# application is not a defensible reason to refuse credit.
+exclude:
+  - CODE_GENDER
+  - WEEKDAY_APPR_PROCESS_START
+  - HOUR_APPR_PROCESS_START
+
+# ---------------------------------------------------------------------------
+# Step 5: models
+# ---------------------------------------------------------------------------
+scorecard:
+  woe:
+    max_initial_bins: 20     # fine classing: quantile bins before merging
+    max_bins: 6              # coarse classing: final bins per characteristic
+    min_bin_share: 0.05      # every bin holds at least 5% of the applicants
+    min_category_share: 0.005  # rarer categories are pooled into OTHER
+    smoothing: 0.5           # added to the counts so that WoE stays finite
+  min_iv: 0.02               # below: not predictive
+  max_iv: 0.8                # above: suspect leakage
+  max_correlation: 0.7       # between WoE-transformed characteristics
+  max_features: 20
+  C: 1.0                     # inverse regularisation strength of the logistic regression
+  base_score: 600            # 600 points = good:bad odds of 50:1
+  base_odds: 50
+  pdo: 20                    # 20 more points double the odds
+
+# The gradient boosting models of the top Kaggle solutions.
+# No class weights (they distort the PDs); early stopping on the validation log loss.
+early_stopping_rounds: 200
+
+boosting:
+  lightgbm:
+    learning_rate: 0.02
+    num_leaves: 31
+    min_child_samples: 200   # at least 200 applicants per leaf: stable PDs
+    subsample: 0.8           # rows per tree
+    subsample_freq: 1
+    colsample_bytree: 0.5    # features per tree
+    reg_alpha: 0.1
+    reg_lambda: 1.0
+  xgboost:
+    learning_rate: 0.03
+    max_depth: 6
+    min_child_weight: 30
+    subsample: 0.8
+    colsample_bytree: 0.5
+    reg_lambda: 1.0
+  catboost:                  # the slowest by far (about 25 min on the full data)
+    learning_rate: 0.05
+    depth: 6
+    l2_leaf_reg: 3
+
+# A neural network: a different family from the trees, so it makes different mistakes.
+# Same rules: no class weights, early stopping on the validation log loss (every epoch).
+neural_net:
+  hidden_layer_sizes: [256, 128]  # two hidden layers
+  alpha: 1.0                 # L2 penalty on the weights: without it, overfits after 3 epochs
+  batch_size: 512            # applicants per gradient step
+  learning_rate_init: 0.001  # Adam optimiser
+  patience: 4                # epochs without progress before stopping
+
+# Weighted mean PD of these models, the weights chosen on validation (Caruana's ensemble
+# selection): a model that does not help gets no weight. Probabilities, not ranks, are
+# averaged so the blend stays calibrated.
+blend: [lightgbm, xgboost, catboost, neural_net]

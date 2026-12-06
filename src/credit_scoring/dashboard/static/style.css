@@ -1,0 +1,133 @@
+/* ==========================================================================
+   1. Colour roles (light / dark). One colour per model, the same everywhere.
+   The palette is validated for colour-blind and normal vision in both modes;
+   the light-mode contrast warning is covered by legends, labels and tables.
+   ========================================================================== */
+.viz-root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface-1: #ffffff; --border: rgba(11, 11, 11, 0.10);
+  --text-primary: #191919; --text-secondary: #666666; --grid: #e7e7e7; --axis: #c2c2c2;
+  --scorecard: #257de0; --lightgbm: #f47230; --xgboost: #00b894; --catboost: #f2a600; --neural_net: #008a17; --blend: #ee7fac;
+  --context: #8a8a8a; --accent: #257de0; --accent-track: #cce3fd;
+  --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d; --on-warning: #0b0b0b;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface-1: #191919; --border: rgba(255, 255, 255, 0.10);
+    --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #303030; --axis: #474747;
+    --scorecard: #338ced; --lightgbm: #e76624; --xgboost: #00a888; --catboost: #d28e05; --neural_net: #0aac23; --blend: #e24d8b;
+    --context: #757575; --accent: #338ced; --accent-track: #0e3d7e;
+  }
+}
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --page: #0b0b0b; --surface-1: #191919; --border: rgba(255, 255, 255, 0.10);
+  --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #303030; --axis: #474747;
+  --scorecard: #338ced; --lightgbm: #e76624; --xgboost: #00a888; --catboost: #d28e05; --neural_net: #0aac23; --blend: #e24d8b;
+  --context: #757575; --accent: #338ced; --accent-track: #0e3d7e;
+}
+
+/* ==========================================================================
+   2. Page layout
+   ========================================================================== */
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+.viz-root {
+  min-height: 100vh; background: var(--page); color: var(--text-primary);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  padding: 24px clamp(16px, 3vw, 40px) 48px;
+}
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin-bottom: 16px; }
+h1 { font-size: 20px; font-weight: 600; margin: 0; }
+h2 { font-size: 15px; font-weight: 600; margin: 0 0 2px; }
+h3 { font-size: 13px; font-weight: 600; margin: 0 0 8px; }
+.sub { color: var(--text-secondary); margin: 0 0 12px; font-size: 13px; }
+header .sub { margin: 0; }
+.grid { display: grid; gap: 16px; margin-bottom: 16px; }
+.grid.two { grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; min-width: 0; }
+section.card { margin-bottom: 16px; }
+
+/* ==========================================================================
+   3. Status: colour always paired with an icon and a word
+   ========================================================================== */
+.pill { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
+.icon { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; font-size: 11px; font-weight: 700; color: #fff; flex: none; }
+.icon.done { background: var(--good); }
+.icon.failed { background: var(--critical); }
+.icon.waiting { background: var(--warning); color: var(--on-warning); }
+.icon.running { background: var(--accent); animation: pulse 1.4s ease-in-out infinite; }
+.icon.pending { background: transparent; border: 2px solid var(--axis); }
+@keyframes pulse { 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .icon.running { animation: none; } }
+.banner { display: flex; gap: 10px; align-items: center; margin-bottom: 16px; }
+.banner a { color: inherit; font-weight: 600; }
+
+/* ==========================================================================
+   4. Stat tiles and pipeline steps
+   ========================================================================== */
+.tiles { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.tile .label { color: var(--text-secondary); font-size: 13px; }
+.tile .value { font-size: 26px; font-weight: 600; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile .note { color: var(--text-secondary); font-size: 12px; }
+
+.stages { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+.stage { display: grid; grid-template-columns: 18px 1fr; gap: 2px 8px; align-items: start; }
+.stage .name { font-weight: 600; }
+.stage .detail { grid-column: 2; color: var(--text-secondary); font-size: 12px; }
+.meter { grid-column: 2; height: 4px; border-radius: 2px; background: var(--accent-track); margin-top: 4px; overflow: hidden; }
+.meter > div { height: 100%; background: var(--accent); border-radius: 2px; }
+
+/* ==========================================================================
+   5. Charts and tooltip (value first, series name second)
+   ========================================================================== */
+.chart { position: relative; width: 100%; }
+.chart svg { display: block; overflow: visible; }
+.chart svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--text-secondary); margin: 0 0 6px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.key { display: inline-block; width: 16px; height: 2px; border-radius: 1px; flex: none; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 8px; vertical-align: -1px; }
+.empty { color: var(--text-secondary); font-size: 13px; padding: 36px 0; text-align: center; }
+text { fill: var(--text-secondary); font-size: 11px; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-variant-numeric: tabular-nums; }
+
+#tooltip {
+  position: fixed; pointer-events: none; z-index: 10; min-width: 140px;
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12); padding: 8px 10px; font-size: 12px;
+}
+#tooltip .head { color: var(--text-secondary); margin-bottom: 4px; }
+#tooltip .row { display: flex; align-items: center; gap: 8px; }
+#tooltip .row strong { font-variant-numeric: tabular-nums; }
+#tooltip .row span:last-child { color: var(--text-secondary); }
+
+/* ==========================================================================
+   6. Tables and bars (thin, rounded data-end, square at the baseline)
+   ========================================================================== */
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--grid); font-variant-numeric: tabular-nums; white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--text-secondary); font-weight: 500; }
+td.best { font-weight: 700; }
+td .hint { display: block; color: var(--text-secondary); font-size: 11px; font-weight: 400; }
+.note-line { color: var(--text-secondary); font-size: 12px; margin: 8px 0 0; }
+details { margin-top: 8px; font-size: 12px; color: var(--text-secondary); }
+details > div { max-height: 220px; overflow: auto; margin-top: 6px; }
+
+.cellbar { display: inline-flex; align-items: center; gap: 6px; justify-content: flex-end; width: 150px; }
+.bar { display: inline-block; height: 10px; border-radius: 0 4px 4px 0; min-width: 2px; }
+.bars { display: grid; grid-template-columns: minmax(120px, 210px) 1fr; gap: 6px 10px; align-items: center; font-size: 12px; }
+.bars .fname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bars .track { display: flex; align-items: center; gap: 6px; }
+.bars .val { color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.features { display: grid; grid-template-columns: 1fr; gap: 20px; }
+
+/* ==========================================================================
+   7. Log
+   ========================================================================== */
+#log { margin: 0; height: 260px; overflow: auto; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+       color: var(--text-secondary); white-space: pre-wrap; word-break: break-word; }
+#log .warn { color: var(--text-primary); }

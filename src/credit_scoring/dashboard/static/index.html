@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Credit scoring · training monitor</title>
+<link rel="stylesheet" href="static/style.css">
+</head>
+<body>
+<div class="viz-root">
+
+  <!-- Header: run status -->
+  <header>
+    <h1>Credit scoring · training monitor</h1>
+    <p class="sub"><span id="run-status" class="pill"></span> <span id="updated"></span></p>
+  </header>
+
+  <!-- Banner: shown only when a step waits for the user or fails -->
+  <div id="banner" class="card banner" hidden></div>
+
+  <!-- Stat tiles -->
+  <section class="grid tiles">
+    <div class="card tile"><div class="label">Elapsed</div><div class="value" id="t-elapsed">–</div><div class="note" id="t-started">&nbsp;</div></div>
+    <div class="card tile"><div class="label">Current step</div><div class="value" id="t-stage">–</div><div class="note" id="t-stage-note">&nbsp;</div></div>
+    <div class="card tile"><div class="label">Models trained</div><div class="value" id="t-models">–</div><div class="note" id="t-models-note">&nbsp;</div></div>
+    <div class="card tile"><div class="label">Best model (on validation)</div><div class="value" id="t-best">–</div><div class="note" id="t-best-note">&nbsp;</div></div>
+    <div class="card tile"><div class="label">Memory of current step</div><div class="value" id="t-mem">–</div><div class="note" id="t-mem-note">&nbsp;</div></div>
+  </section>
+
+  <!-- Pipeline steps -->
+  <section class="card">
+    <h2>Pipeline</h2>
+    <p class="sub">Each step of <code>make run</code>, from the Kaggle download to the last model.</p>
+    <ol class="stages" id="stages"></ol>
+  </section>
+
+  <!-- Leaderboard -->
+  <section class="card">
+    <h2>Leaderboard</h2>
+    <p class="sub" id="board-sub">Filled in as each model finishes.</p>
+    <div class="scroll" id="board"></div>
+    <p class="note-line">Bold: best in the column. Models are compared on validation; the test split is scored once, at the end, as the unbiased estimate.
+      Train − valid AUC measures overfitting.</p>
+  </section>
+
+  <!-- Learning curves -->
+  <section class="grid two">
+    <div class="card">
+      <h2>Validation AUC by number of trees</h2>
+      <p class="sub">Higher is better. Dots mark the trees kept by early stopping.</p>
+      <div class="chart" id="chart-auc-trees"></div>
+      <details><summary>Data table</summary><div id="table-auc-trees"></div></details>
+    </div>
+    <div class="card">
+      <h2>Validation log loss by number of trees</h2>
+      <p class="sub">Lower is better. Early stopping keeps the trees with the lowest validation log loss.</p>
+      <div class="chart" id="chart-loss-trees"></div>
+      <details><summary>Data table</summary><div id="table-loss-trees"></div></details>
+    </div>
+  </section>
+
+  <!-- Learning curves of the neural network: epochs, not trees, so their own charts -->
+  <section class="grid two" id="curves-epochs" hidden>
+    <div class="card">
+      <h2>Neural network · validation AUC by epoch</h2>
+      <p class="sub">Higher is better. The dot marks the epoch kept by early stopping.</p>
+      <div class="chart" id="chart-auc-epochs"></div>
+      <details><summary>Data table</summary><div id="table-auc-epochs"></div></details>
+    </div>
+    <div class="card">
+      <h2>Neural network · validation log loss by epoch</h2>
+      <p class="sub">Lower is better. One epoch = one pass over the training applicants.</p>
+      <div class="chart" id="chart-loss-epochs"></div>
+      <details><summary>Data table</summary><div id="table-loss-epochs"></div></details>
+    </div>
+  </section>
+
+  <!-- Calibration and drivers -->
+  <section class="grid two">
+    <div class="card">
+      <h2>Calibration · predicted PD against observed default rate</h2>
+      <p class="sub">Validation applicants in 10 equal groups by predicted PD, scorecard against the best model. On the diagonal, a 5% PD means 5% default.</p>
+      <div class="chart" id="chart-calib"></div>
+      <details><summary>Data table</summary><div id="table-calib"></div></details>
+    </div>
+    <div class="card">
+      <h2>What drives the models</h2>
+      <p class="sub">Scorecard: Information Value of its characteristics. Best boosting model: share of its total importance.</p>
+      <div class="features" id="features"></div>
+    </div>
+  </section>
+
+  <!-- Memory and log -->
+  <section class="grid two">
+    <div class="card">
+      <h2>Memory of the running step (MB)</h2>
+      <p class="sub">Resident memory of the Python process, by time since the run started.</p>
+      <div class="chart" id="chart-mem"></div>
+    </div>
+    <div class="card">
+      <h2>Log</h2>
+      <p class="sub">Latest messages from the pipeline.</p>
+      <pre id="log"></pre>
+    </div>
+  </section>
+
+  <div id="tooltip" hidden></div>
+</div>
+
+<script src="static/charts.js"></script>
+<script src="static/app.js"></script>
+</body>
+</html>

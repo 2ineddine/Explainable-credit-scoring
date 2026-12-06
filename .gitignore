@@ -1,0 +1,22 @@
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+logs/
+
+# Data and model outputs are reproducible from the pipeline; Kaggle's licence
+# does not allow redistributing the dataset.
+data/raw/*
+data/interim/*
+data/processed/*
+artifacts/models/*
+artifacts/reports/*
+!**/.gitkeep
+
+# LaTeX build files (report.pdf and the generated figures are kept)
+report/*.aux
+report/*.log
+report/*.fls
+report/*.fdb_latexmk
+report/*.out
