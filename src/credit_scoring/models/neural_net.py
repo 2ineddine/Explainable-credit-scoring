@@ -121,7 +121,7 @@ class NeuralNet:
         )
 
         # 3. Importance: the validation AUC lost when a feature is shuffled
-        self.importance_ = self._shuffle_importance(X_valid, np.asarray(y_valid))
+        self.importance_ = shuffle_importance(self, X_valid, np.asarray(y_valid), self.seed)
         return self
 
     def predict_proba(self, X: pd.DataFrame) -> np.ndarray:
@@ -150,16 +150,20 @@ class NeuralNet:
                 break
         return best, best_epoch
 
-    def _shuffle_importance(self, X_valid: pd.DataFrame, y_valid: np.ndarray) -> pd.Series:
-        """Permutation importance on a sample of the validation applicants."""
-        rows = np.random.default_rng(self.seed).permutation(len(X_valid))[:IMPORTANCE_SAMPLE]
-        result = permutation_importance(
-            self, X_valid.iloc[rows], y_valid[rows], scoring=_auc, n_repeats=1, random_state=self.seed
-        )
-        return pd.Series(result.importances_mean, index=self.features_)
+
+# ============================================================================
+# 3. Importance (shared with TabM)
+# ============================================================================
+def shuffle_importance(model, X_valid: pd.DataFrame, y_valid: np.ndarray, seed: int) -> pd.Series:
+    """Validation AUC lost when a feature is shuffled, on a sample of the validation applicants."""
+    rows = np.random.default_rng(seed).permutation(len(X_valid))[:IMPORTANCE_SAMPLE]
+    result = permutation_importance(
+        model, X_valid.iloc[rows], y_valid[rows], scoring=_auc, n_repeats=1, random_state=seed
+    )
+    return pd.Series(result.importances_mean, index=model.features_)
 
 
-def _auc(model: NeuralNet, X: pd.DataFrame, y: np.ndarray) -> float:
+def _auc(model, X: pd.DataFrame, y: np.ndarray) -> float:
     return roc_auc_score(y, model.predict_proba(X))
 
 

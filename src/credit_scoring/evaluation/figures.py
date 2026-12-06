@@ -21,19 +21,24 @@ COLORS = {
     "lightgbm": "#f47230",
     "xgboost": "#00b894",
     "catboost": "#f2a600",
-    "neural_net": "#008a17",
     "blend": "#ee7fac",
+    "neural_net": "#008a17",
+    "tabm": "#6a4ce2",
+    "ebm": "#ec4647",
 }
 NAMES = {
     "scorecard": "Scorecard",
     "lightgbm": "LightGBM",
     "xgboost": "XGBoost",
     "catboost": "CatBoost",
-    "neural_net": "Neural net",
     "blend": "Blend",
+    "neural_net": "Neural net",
+    "tabm": "TabM",
+    "ebm": "EBM",
 }
+EPOCHS = ("neural_net", "tabm")  # models trained by epochs, not trees
 INK, MUTED, GRID, AXIS = "#191919", "#666666", "#e7e7e7", "#c2c2c2"
-REPAID, DEFAULTED = "#8a8a8a", "#ec4647"  # outcome groups: context grey, and red
+REPAID, DEFAULTED = "#8a8a8a", INK  # outcome groups: context grey, and ink (red is the EBM)
 WIDTH = 6.5  # inches: the text width of the report
 
 plt.rcParams.update(
@@ -150,14 +155,15 @@ def decision_figure(
 # 2. Training: validation log loss as the models grow
 # ============================================================================
 def learning_curves_figure(curves: dict[str, pd.DataFrame], kept: dict[str, int]) -> plt.Figure:
-    """a) boosting models by number of trees; b) the neural network by epoch.
+    """a) boosting models by number of trees; b) the network(s) by epoch.
 
     curves: model -> DataFrame(iteration, logloss); kept: model -> iteration kept by early stopping.
     """
     fig, (left, right) = plt.subplots(
         1, 2, figsize=(WIDTH, 2.4), gridspec_kw={"wspace": 0.25, "width_ratios": [1.6, 1]}
     )
-    panels = {left: [m for m in curves if m != "neural_net"], right: [m for m in curves if m == "neural_net"]}
+    networks = [m for m in curves if m in EPOCHS]
+    panels = {left: [m for m in curves if m not in EPOCHS], right: networks}
 
     for ax, models in panels.items():
         for name in models:
@@ -183,7 +189,9 @@ def learning_curves_figure(curves: dict[str, pd.DataFrame], kept: dict[str, int]
     _title(left, "a", "Boosting models")
     right.set_xlabel("Epoch")
     right.xaxis.set_major_locator(matplotlib.ticker.MaxNLocator(integer=True))
-    _title(right, "b", "Neural network")
+    if len(networks) > 1:
+        right.legend(loc="upper right", fontsize=8)
+    _title(right, "b", NAMES[networks[0]] if len(networks) == 1 else "Neural networks")
     return fig
 
 

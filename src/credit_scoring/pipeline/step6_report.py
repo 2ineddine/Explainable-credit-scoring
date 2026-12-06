@@ -66,7 +66,7 @@ def build_report(cfg: dict) -> None:
     figures.save(
         figures.decision_figure(APPROVAL_RATES, bad_rates, calibration, MARK_APPROVAL), out / "decision"
     )
-    curves = learning_curves(paths.logs / "events.jsonl")
+    curves = learning_curves(paths.reports, metrics)
     kept = {name: metrics[name]["best_iteration"] for name in curves}
     figures.save(figures.learning_curves_figure(curves, kept), out / "learning_curves")
     ks = metrics["scorecard"]["test"]["ks"]
@@ -90,13 +90,10 @@ def check_against_training(pds: dict, y_test: np.ndarray, metrics: dict) -> None
             raise RuntimeError(f"{name}: the saved model does not match training_metrics.json")
 
 
-def learning_curves(events_path: Path) -> dict[str, pd.DataFrame]:
-    """Validation log loss of each model as it grew, from the last training run's events."""
-    with open(events_path, encoding="utf-8") as f:
-        events = [json.loads(line) for line in f]
-    start = max(i for i, event in enumerate(events) if event["type"] == "plan")  # the last training
-    points = pd.DataFrame([e for e in events[start:] if e["type"] == "iteration"])
-    return {name: group[["iteration", "logloss"]] for name, group in points.groupby("model", sort=False)}
+def learning_curves(reports: Path, metrics: dict) -> dict[str, pd.DataFrame]:
+    """Validation log loss of each model as it grew, saved by the training step."""
+    files = {name: reports / f"curve_{name}.csv" for name in metrics}
+    return {name: pd.read_csv(file) for name, file in files.items() if file.exists()}
 
 
 # ============================================================================
@@ -131,10 +128,10 @@ def report_numbers(
             f"{name}.gap": fixed(m["train"]["auc"] - m["valid"]["auc"], 3),
             f"{name}.kept": f"{m['best_iteration']:,}" if m.get("best_iteration") else "--",
         }
-    for name, weight in metrics["blend"]["weights"].items():
-        numbers[f"weight.{name}"] = percent(weight, 0)
-    if "neural_net" in pds:  # how much the network's PDs move with the blend's
-        numbers["neural_net.corr_blend"] = f"{np.corrcoef(pds['neural_net'], pds['blend'])[0, 1]:.2f}"
+    for name in challengers:  # 0% for a model ensemble selection never picked
+        numbers[f"weight.{name}"] = percent(metrics["blend"]["weights"].get(name, 0), 0)
+    for name in challengers:  # how closely each model's PDs move with the blend's
+        numbers[f"{name}.corr_blend"] = f"{np.corrcoef(pds[name], pds['blend'])[0, 1]:.2f}"
 
     gini_gain = metrics["blend"]["test"]["gini"] - metrics["scorecard"]["test"]["gini"]
     numbers["delta.gini_points"] = f"{100 * gini_gain:.1f}"

@@ -82,16 +82,30 @@ boosting:
     depth: 6
     l2_leaf_reg: 3
 
-# A neural network: a different family from the trees, so it makes different mistakes.
-# Same rules: no class weights, early stopping on the validation log loss (every epoch).
-neural_net:
-  hidden_layer_sizes: [256, 128]  # two hidden layers
-  alpha: 1.0                 # L2 penalty on the weights: without it, overfits after 3 epochs
+# Two models from research papers, the same rules: no class weights, early stopping on the
+# log loss. (models/neural_net.py, a plain scikit-learn perceptron, runs too if given a
+# neural_net block: hidden_layer_sizes, alpha, batch_size, learning_rate_init, patience.)
+
+# TabM (Gorishniy et al., ICLR 2025): k perceptrons trained as one network, sharing their
+# weights. The paper's training recipe, the network made smaller to fit a 4-core CPU.
+tabm:
+  k: 16                      # members of the ensemble (paper: 32)
+  n_blocks: 2                # hidden layers (paper default: 3)
+  d_block: 256               # units per layer (paper default: 512)
+  dropout: 0.1
+  lr: 0.002                  # AdamW, as in the paper
+  weight_decay: 0.0003
   batch_size: 512            # applicants per gradient step
-  learning_rate_init: 0.001  # Adam optimiser
   patience: 4                # epochs without progress before stopping
+
+# Explainable Boosting Machine (Lou, Caruana et al., KDD 2013): one learnt curve per feature
+# and a few pairwise terms, a glass box like the scorecard. InterpretML's defaults, except:
+ebm:
+  interactions: 10           # pairwise terms (default: 3 per feature, far too slow here)
+  outer_bags: 8              # bagged models averaged (default 14)
+  n_jobs: -2                 # every core but one
 
 # Weighted mean PD of these models, the weights chosen on validation (Caruana's ensemble
 # selection): a model that does not help gets no weight. Probabilities, not ranks, are
 # averaged so the blend stays calibrated.
-blend: [lightgbm, xgboost, catboost, neural_net]
+blend: [lightgbm, xgboost, catboost, tabm, ebm]

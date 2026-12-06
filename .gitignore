@@ -20,3 +20,6 @@ report/*.log
 report/*.fls
 report/*.fdb_latexmk
 report/*.out
+
+# Earlier results kept for comparison (contain Kaggle-derived data)
+artifacts/archive/

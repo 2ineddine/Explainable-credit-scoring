@@ -7,6 +7,8 @@ import polars as pl
 from credit_scoring.features.common import NO_DATE, no_date_to_null, safe_div, years_before
 
 EXTERNAL_SCORES = ["EXT_SOURCE_1", "EXT_SOURCE_2", "EXT_SOURCE_3"]  # credit scores, 0-1
+# Credit-bureau enquiries in windows that do not overlap: hour, day, week, month, quarter, year
+ENQUIRIES = [f"AMT_REQ_CREDIT_BUREAU_{w}" for w in ["HOUR", "DAY", "WEEK", "MON", "QRT", "YEAR"]]
 DATE_COLUMNS = [
     "DAYS_BIRTH",
     "DAYS_EMPLOYED",
@@ -59,6 +61,12 @@ def application_features(app: pl.LazyFrame) -> pl.LazyFrame:
             EXT_SOURCE_PRODUCT=pl.col("EXT_SOURCE_1") * pl.col("EXT_SOURCE_2") * pl.col("EXT_SOURCE_3"),
             EXT_SOURCE_N_MISSING=pl.sum_horizontal([pl.col(c).is_null() for c in EXTERNAL_SCORES]),
             DOCUMENT_COUNT=pl.sum_horizontal(documents),
+            # Lenders who looked the applicant up in the past year (null if not reported)
+            CREDIT_ENQUIRIES_12M=sum(pl.col(c) for c in ENQUIRIES),
+            # Share of the applicant's social circle that defaulted in the last 30 days
+            SOCIAL_CIRCLE_DEFAULT_RATE=safe_div(
+                pl.col("DEF_30_CNT_SOCIAL_CIRCLE"), pl.col("OBS_30_CNT_SOCIAL_CIRCLE")
+            ),
         )
         .with_columns(EMPLOYED_TO_AGE=safe_div(pl.col("YEARS_EMPLOYED"), pl.col("AGE_YEARS")))
         # 3. Drop what was replaced

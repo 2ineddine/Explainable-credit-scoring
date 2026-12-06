@@ -36,6 +36,12 @@ def test_application_cleaning_and_ratios():
             "APARTMENTS_AVG": [0.1, 0.2],
             "APARTMENTS_MODE": [0.1, 0.2],
             "TOTALAREA_MODE": [0.1, 0.2],
+            "OBS_30_CNT_SOCIAL_CIRCLE": [4.0, 0.0],
+            "DEF_30_CNT_SOCIAL_CIRCLE": [1.0, 0.0],
+            **{
+                f"AMT_REQ_CREDIT_BUREAU_{w}": [1.0, None]
+                for w in ["HOUR", "DAY", "WEEK", "MON", "QRT", "YEAR"]
+            },
         }
     )
     out = ft.application_features(app).collect()
@@ -52,6 +58,8 @@ def test_application_cleaning_and_ratios():
     assert out["EXT_SOURCE_STD"][0] == pytest.approx(0.2)  # sample std of 0.2, 0.4, 0.6
     assert out["EXT_SOURCE_PRODUCT"][0] == pytest.approx(0.048)
     assert out["DOCUMENT_COUNT"].to_list() == [2, 1]
+    assert out["CREDIT_ENQUIRIES_12M"].to_list() == [6.0, None]  # not reported: unknown, not 0
+    assert out["SOCIAL_CIRCLE_DEFAULT_RATE"].to_list() == [0.25, None]
     # replaced or redundant columns are gone, unique ones kept
     assert "DAYS_BIRTH" not in out.columns and "FLAG_DOCUMENT_3" not in out.columns
     assert "APARTMENTS_MODE" not in out.columns and "TOTALAREA_MODE" in out.columns
@@ -78,6 +86,9 @@ def test_installments_partial_payments_and_lateness():
     assert out["INST_DAYS_LATE_MAX"] == 10
     assert out["INST_UNDERPAID_COUNT"] == 1  # the two halves are not underpayments
     assert out["INST_PAID_TO_DUE"] == pytest.approx(2400 / 3000)
+    assert out["INST_UNPAID_AMOUNT"] == pytest.approx(600)
+    assert out["INST_LAST_DAYS_LATE"] == 0  # the latest instalment was on time
+    assert out["INST_YEARS_SINCE_LAST_LATE"] == pytest.approx(70 / 365.25)
 
 
 def test_previous_applications_interest_rate_and_last_refusal():
@@ -85,6 +96,8 @@ def test_previous_applications_interest_rate_and_last_refusal():
         {
             "SK_ID_CURR": [1, 1, 1],
             "NAME_CONTRACT_STATUS": ["Approved", "Approved", "Refused"],
+            "CODE_REJECT_REASON": ["XAP", "XAP", "SCOFR"],
+            "NAME_YIELD_GROUP": ["high", "low_normal", "XNA"],
             "DAYS_DECISION": [-900, -500, -100],  # the latest application was refused
             # 12 x 1100 repaid for 12000 over a year: 10% a year; 24 x 600 for 12000 over 2 years: 10% a year
             "AMT_ANNUITY": [1100.0, 600.0, 900.0],
@@ -106,6 +119,10 @@ def test_previous_applications_interest_rate_and_last_refusal():
     assert out["PREV_LAST_REFUSED"] == 1
     assert out["PREV_REFUSED_RATIO"] == pytest.approx(1 / 3)
     assert out["PREV_RUNNING_COUNT"] == 1
+    assert out["PREV_RUNNING_LEFT_TO_REPAY"] == pytest.approx(600 * 250 / (365.25 / 12))
+    assert out["PREV_LAST_INTEREST_RATE"] == pytest.approx(0.1)  # last approved, not last refused
+    assert out["PREV_REFUSED_BY_SCORE_COUNT"] == 1
+    assert out["PREV_HIGH_YIELD_SHARE"] == pytest.approx(0.5)
 
 
 def test_bureau_without_monthly_history_is_unknown_not_clean():
@@ -121,6 +138,9 @@ def test_bureau_without_monthly_history_is_unknown_not_clean():
             "AMT_CREDIT_SUM_OVERDUE": [0.0, 0.0],
             "CREDIT_DAY_OVERDUE": [0, 0],
             "CNT_CREDIT_PROLONG": [0, 0],
+            "DAYS_CREDIT_ENDDATE": [730.5, -400.0],
+            "DAYS_ENDDATE_FACT": [None, -500.0],  # applicant 2 closed 100 days early
+            "AMT_CREDIT_MAX_OVERDUE": [None, 50.0],
         }
     )
     bureau_balance = pl.LazyFrame(
@@ -131,6 +151,27 @@ def test_bureau_without_monthly_history_is_unknown_not_clean():
     assert out["BUREAU_CARD_UTILISATION"][0] == pytest.approx(0.4)
     assert out["BUREAU_LATE_MONTHS"].to_list() == [1, None]  # applicant 2 has no monthly history
     assert out["BUREAU_WORST_STATUS"][0] == 1
+    assert out["BUREAU_YEARS_TO_LAST_END"].to_list() == pytest.approx([2.0, None], nan_ok=True)
+    assert out["BUREAU_CLOSED_EARLY_SHARE"].to_list() == [None, 1.0]
+    assert out["BUREAU_MAX_OVERDUE_EVER"].to_list() == [None, 50.0]
+
+
+def test_days_past_due_now_ignores_loans_no_longer_reported():
+    pos = pl.LazyFrame(
+        {
+            "SK_ID_CURR": [1, 1, 1, 1],
+            "SK_ID_PREV": [10, 10, 20, 20],
+            # loan 10 ended two years ago, 15 days late; loan 20 is current, 3 days late
+            "MONTHS_BALANCE": [-25, -24, -2, -1],
+            "SK_DPD": [0, 15, 0, 3],
+            "SK_DPD_DEF": [0, 0, 0, 0],
+            "NAME_CONTRACT_STATUS": ["Active", "Completed", "Active", "Active"],
+            "CNT_INSTALMENT_FUTURE": [1.0, 0.0, 6.0, 5.0],
+        }
+    )
+    out = ft.pos_cash_features(pos).collect().row(0, named=True)
+    assert out["POS_DPD_MAX"] == 15
+    assert out["POS_DPD_NOW"] == 3
 
 
 def test_slicing_gives_the_same_result_as_one_run():

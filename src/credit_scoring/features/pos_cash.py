@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import polars as pl
 
-from credit_scoring.features.common import ID, latest, safe_div
+from credit_scoring.features.common import ID, current, latest, safe_div
 
 
 def pos_cash_features(pos: pl.LazyFrame) -> pl.LazyFrame:
@@ -19,6 +19,8 @@ def pos_cash_features(pos: pl.LazyFrame) -> pl.LazyFrame:
         DPD_DEF_MAX=pl.col("SK_DPD_DEF").max(),
         COMPLETED=(pl.col("NAME_CONTRACT_STATUS") == "Completed").any(),
         REMAINING=latest("CNT_INSTALMENT_FUTURE"),
+        LAST_MONTH=pl.col("MONTHS_BALANCE").max(),
+        DPD_LATEST=latest("SK_DPD"),
     )
 
     # 2. Loans -> one row per applicant
@@ -33,6 +35,7 @@ def pos_cash_features(pos: pl.LazyFrame) -> pl.LazyFrame:
             POS_DPD_MAX=pl.col("DPD_MAX").max(),
             POS_DPD_DEF_MAX=pl.col("DPD_DEF_MAX").max(),
             POS_REMAINING_INSTALMENTS=pl.col("REMAINING").sum(),
+            POS_DPD_NOW=current("DPD_LATEST"),  # late today on a running loan
         )
         .with_columns(POS_LATE_RATIO=safe_div(pl.col("POS_LATE_MONTHS"), pl.col("POS_MONTHS")))
     )

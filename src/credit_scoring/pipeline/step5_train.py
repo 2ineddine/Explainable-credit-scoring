@@ -2,8 +2,8 @@
 
 1. Load the train / valid / test applicants (the same inputs for every model).
 2. Scorecard: the interpretable benchmark.
-3. Challengers: LightGBM, XGBoost, CatBoost and a neural network, each early-stopped
-   on the validation split.
+3. Challengers: LightGBM, XGBoost, CatBoost, TabM and an Explainable Boosting Machine,
+   each early-stopped on held-out applicants.
 4. Blend: a weighted mean PD of the challengers, the weights chosen on validation
    (Caruana's ensemble selection, as in the top Kaggle solutions).
 5. Compare: every model scored on every split. Models are chosen on validation;
@@ -11,9 +11,10 @@
 
     python -m credit_scoring.pipeline.step5_train                  # every model of the config
     python -m credit_scoring.pipeline.step5_train --sample 20000   # quick run on a sample
+    python -m credit_scoring.pipeline.step5_train --only ebm       # retrain one, reuse the others
 
 Outputs: artifacts/models/<model>.joblib, artifacts/reports/ (comparison, calibration,
-importance, scorecard tables) and the dashboard events.
+importance, learning curves, scorecard tables) and the dashboard events.
 """
 
 from __future__ import annotations
@@ -36,13 +37,18 @@ from credit_scoring.datasets import SPLITS, load_splits
 from credit_scoring.evaluation.metrics import calibration_table, evaluate
 from credit_scoring.models.blend import ensemble_selection, weighted_mean
 from credit_scoring.models.boosting import BOOSTERS
+from credit_scoring.models.ebm import EBM
 from credit_scoring.models.neural_net import NeuralNet
 from credit_scoring.models.scorecard import Scorecard
+from credit_scoring.models.tabm import TabMNet
 from credit_scoring.tracking import emit, progress, stage
 
 log = logging.getLogger(__name__)
 
 TOP_FEATURES = 15  # drivers sent to the dashboard
+
+# Challengers other than the boosting models: trained when the config has their block
+OTHER_CHALLENGERS = {"neural_net": NeuralNet, "tabm": TabMNet, "ebm": EBM}
 
 
 @dataclass
@@ -61,7 +67,8 @@ class TrainedModel:
 # ============================================================================
 # The step
 # ============================================================================
-def train(cfg: dict, sample: int | None = None) -> None:
+def train(cfg: dict, sample: int | None = None, only: list[str] | None = None) -> None:
+    """Train every model of the config; with `only`, train those and reload the others."""
     paths = get_paths(cfg)
     trained: dict[str, TrainedModel] = {}
     results: dict[str, dict] = {}  # model -> metrics
@@ -69,20 +76,27 @@ def train(cfg: dict, sample: int | None = None) -> None:
     # 1. Data, and the plan shown on the dashboard
     X, y = load_splits(cfg, sample)
     # the machine-learning models, in training order
-    challengers = [*cfg["boosting"], *(["neural_net"] if "neural_net" in cfg else [])]
+    challengers = [*cfg["boosting"], *(name for name in OTHER_CHALLENGERS if name in cfg)]
     blended = [name for name in cfg.get("blend") or [] if name in challengers]
     use_blend = len(blended) > 1
+    retrain = set(only or ["scorecard", *challengers])
     emit("plan", models=["scorecard", *challengers, *(["blend"] if use_blend else [])])
 
     # 2. Scorecard
     with stage("scorecard"):
-        trained["scorecard"] = train_scorecard(cfg, X, y, paths)
+        if "scorecard" in retrain:
+            trained["scorecard"] = train_scorecard(cfg, X, y, paths)
+        else:
+            trained["scorecard"] = reload("scorecard", X, paths)
         results["scorecard"] = evaluate_model("scorecard", trained["scorecard"], y, paths.reports)
 
-    # 3. Challengers: the boosting models, then the neural network, one at a time
+    # 3. Challengers, one at a time
     for name in challengers:
         with stage(name):
-            trained[name] = train_challenger(name, new_challenger(name, cfg), X, y, paths)
+            if name in retrain:
+                trained[name] = train_challenger(name, new_challenger(name, cfg), X, y, paths)
+            else:
+                trained[name] = reload(name, X, paths)
             results[name] = evaluate_model(name, trained[name], y, paths.reports)
         gc.collect()  # the model is on disk; free its memory before the next one
 
@@ -120,21 +134,29 @@ def train_scorecard(cfg: dict, X: dict, y: dict, paths) -> TrainedModel:
 
 
 def new_challenger(name: str, cfg: dict):
-    """An untrained boosting model or neural network, set up from the config."""
-    if name == "neural_net":
-        return NeuralNet(cfg["neural_net"], cfg["seed"])
-    return BOOSTERS[name](cfg["boosting"][name], cfg["early_stopping_rounds"], cfg["seed"])
+    """An untrained challenger, set up from the config."""
+    if name in BOOSTERS:
+        return BOOSTERS[name](cfg["boosting"][name], cfg["early_stopping_rounds"], cfg["seed"])
+    return OTHER_CHALLENGERS[name](cfg[name], cfg["seed"])
 
 
 def train_challenger(name: str, model, X: dict, y: dict, paths) -> TrainedModel:
-    """Fit on train, early-stopped on valid; the learning curve goes to the dashboard."""
+    """Fit on train, early-stopped on valid; the learning curve is saved and sent to the dashboard."""
     start = time.time()
-    on_iteration = partial(report_iteration, name)
+    curve = []  # (iteration, valid AUC, valid log loss)
+
+    def on_iteration(iteration: int, auc: float, logloss: float) -> None:
+        curve.append((iteration, auc, logloss))
+        report_iteration(name, iteration, auc, logloss)
+
     model.fit(X["train"], y["train"], X["valid"], y["valid"], on_iteration)
 
     joblib.dump(model, paths.models / f"{name}.joblib")
     importance = model.importance()
     importance.to_csv(paths.reports / f"importance_{name}.csv")
+    if curve:  # the EBM reports none: each of its bags stops on its own
+        columns = ["iteration", "auc", "logloss"]
+        pd.DataFrame(curve, columns=columns).to_csv(paths.reports / f"curve_{name}.csv", index=False)
 
     return TrainedModel(
         pds=predict_every_split(model, X),
@@ -143,6 +165,21 @@ def train_challenger(name: str, model, X: dict, y: dict, paths) -> TrainedModel:
         importance=importance,
         importance_label="Share of importance",
         best_iteration=model.best_iteration_,
+    )
+
+
+def reload(name: str, X: dict, paths) -> TrainedModel:
+    """A model saved by an earlier run, scored again on the same splits."""
+    model = joblib.load(paths.models / f"{name}.joblib")
+    previous = json.loads((paths.reports / "training_metrics.json").read_text())
+    log.info("%s: reloaded from %s", name, paths.models)
+    return TrainedModel(
+        pds=predict_every_split(model, X),
+        n_inputs=len(model.features_),
+        seconds=previous[name]["seconds"],  # the training time of that run
+        importance=model.importance(),
+        importance_label="Information Value" if name == "scorecard" else "Share of importance",
+        best_iteration=getattr(model, "best_iteration_", None),
     )
 
 
@@ -232,8 +269,9 @@ def main() -> None:
     setup_logging()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--sample", type=int, help="train on a stratified sample of N applicants")
+    parser.add_argument("--only", nargs="+", metavar="MODEL", help="train these, reload the others")
     args = parser.parse_args()
-    train(load_config(), args.sample)
+    train(load_config(), args.sample, args.only)
 
 
 if __name__ == "__main__":

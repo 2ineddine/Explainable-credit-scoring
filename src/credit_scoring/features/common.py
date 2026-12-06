@@ -10,6 +10,7 @@ ID = "SK_ID_CURR"  # applicant id: the key of every feature table
 TARGET = "TARGET"  # 1 = the applicant defaulted
 YEAR = 365.25  # days
 NO_DATE = 365243  # Home Credit's code for "no date" in the DAYS_* columns
+CURRENT_MONTH = -3  # monthly tables: a loan reported from this month on is still current
 
 
 def safe_div(numerator: pl.Expr, denominator: pl.Expr) -> pl.Expr:
@@ -30,6 +31,11 @@ def no_date_to_null(col: str) -> pl.Expr:
 def latest(col: str) -> pl.Expr:
     """Value in the most recent month of a monthly table."""
     return pl.col(col).sort_by("MONTHS_BALANCE").last()
+
+
+def current(per_loan_value: str) -> pl.Expr:
+    """Worst value over the loans still current (reported in the last months), else null."""
+    return pl.col(per_loan_value).filter(pl.col("LAST_MONTH") >= CURRENT_MONTH).max()
 
 
 def if_history(value: pl.Expr, history_length: pl.Expr) -> pl.Expr:

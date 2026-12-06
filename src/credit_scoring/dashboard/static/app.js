@@ -17,7 +17,7 @@ const DATA_STAGES = [
 ];
 const MODEL_NAMES = {
   scorecard: "Scorecard", lightgbm: "LightGBM", xgboost: "XGBoost", catboost: "CatBoost",
-  neural_net: "Neural net", blend: "Blend",
+  neural_net: "Neural net", tabm: "TabM", ebm: "EBM", blend: "Blend",
 };
 const MODEL_KINDS = {
   scorecard: "points table, WoE + logistic",
@@ -25,6 +25,8 @@ const MODEL_KINDS = {
   xgboost: "gradient-boosted trees",
   catboost: "gradient-boosted trees",
   neural_net: "multi-layer perceptron",
+  tabm: "ensemble of perceptrons (ICLR 2025)",
+  ebm: "explainable boosting machine",
   blend: "mean PD of the challengers",
 };
 const STATUS_TEXT = { pending: "Pending", running: "Running", waiting: "Waiting", done: "Done", failed: "Failed" };
@@ -32,7 +34,8 @@ const STATUS_ICON = { pending: "", running: "", waiting: "!", done: "✓", faile
 
 const modelName = key => MODEL_NAMES[key] || key;
 const modelColor = key => css(`--${key}`) || css("--context");
-const iterationUnit = key => (key === "neural_net" ? "epoch" : "tree");  // one step of a learning curve
+const EPOCH_MODELS = ["neural_net", "tabm"];  // trained by epochs, not trees
+const iterationUnit = key => (EPOCH_MODELS.includes(key) ? "epoch" : "tree");  // one step of a learning curve
 const fmtInt = v => Math.round(v).toLocaleString("en-US");
 const fmtPct = (v, digits = 1) => (v * 100).toFixed(digits) + "%";
 const fmtFixed = digits => v => v.toFixed(digits);
@@ -325,9 +328,9 @@ function renderLearningCurves() {
   });
   drawCurves(withCurve.filter(key => iterationUnit(key) === "epoch"), {
     unit: "epochs", headX: x => `epoch ${x}`, tableEvery: 1,
-    empty: "The curves appear when the neural network starts training.",
+    empty: "The curves appear when the network starts training.",
   });
-  $("curves-epochs").hidden = !plannedModels().includes("neural_net");
+  $("curves-epochs").hidden = !plannedModels().some(key => EPOCH_MODELS.includes(key));
 }
 
 /** Validation AUC and log loss of these models, by number of trees (or epochs), with table views */

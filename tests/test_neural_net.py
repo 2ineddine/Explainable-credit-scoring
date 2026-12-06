@@ -6,6 +6,7 @@ import pytest
 from sklearn.metrics import roc_auc_score
 
 from credit_scoring.models.neural_net import InputPreparation, NeuralNet, missing_blocks
+from synthetic import make_data
 
 FAST = {
     "hidden_layer_sizes": [16],
@@ -14,16 +15,6 @@ FAST = {
     "alpha": 1e-4,
     "patience": 3,
 }
-
-
-def make_data(n: int, seed: int):
-    rng = np.random.default_rng(seed)
-    x = rng.lognormal(size=n)  # skewed, like an income: rank-gauss straightens it
-    region = rng.choice(["north", "south", "east"], size=n)
-    logit = -2 + 1.5 * np.log(x) + np.where(region == "south", 1.0, 0.0)
-    X = pd.DataFrame({"x": x, "noise": rng.normal(size=n), "region": region})
-    X.loc[rng.random(n) < 0.1, "x"] = np.nan
-    return X, (rng.random(n) < 1 / (1 + np.exp(-logit))).astype(int)
 
 
 def test_network_learns_and_reports():
