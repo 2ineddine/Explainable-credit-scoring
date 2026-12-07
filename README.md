@@ -44,6 +44,20 @@ Test split: 46,127 applicants kept out of training and of every model choice, 8.
 The method, the statistics and the limits are in the
 [results note (PDF)](report/report.pdf).
 
+## Presentation
+
+`slides/` holds one deck per model, made to explain the algorithms to a team: the scorecard,
+XGBoost, LightGBM, CatBoost, the EBM, TabM, the blend and the reason codes, plus an overview
+of the data and the yardsticks. Each deck goes from an intuition to the mechanics step by step,
+worked on this data, then the settings, the results, and the advantages and drawbacks.
+
+- `slides/NN-name.pdf`, the presenter's handbook: each slide on an even page, its speaker
+  script on the next (what to say, the key message, the time, the likely question).
+- `slides/projection/NN-name.pdf`, the slides alone, to show.
+
+`make slides` redraws the figures and numbers from the saved models (after `make report`) and
+rebuilds every deck; the build fails if a number is missing or a slide overflows its page.
+
 ## Run it
 
 ```bash
@@ -118,6 +132,7 @@ src/credit_scoring/
 ├── explain/            SHAP values of every model, reason codes
 └── evaluation/         metrics and report figures
 report/                 results note (LaTeX) and its generated figures
+slides/                 one deck per model: src/ (Beamer decks, figures.py, build.py), the PDFs
 tests/                  unit tests on small synthetic data
 ```
 
@@ -126,5 +141,9 @@ tables (`make test`, `make lint`).
 
 ## Next
 
-Fairness by age and gender · PSI drift monitoring · FastAPI service and Streamlit app that
-return each decision with its reason codes.
+- **Fairness check.** Approval and default rates by age band and gender (kept out of the
+  inputs for this), with the share of refusals that cite age.
+- **Drift monitoring.** Population stability index of the inputs and of the PDs on Kaggle's
+  48,744 unlabelled applicants, the stand-in for new applications.
+- **Serving.** A FastAPI service, and a Streamlit app, that return each decision with its
+  PD and its four reason codes.
