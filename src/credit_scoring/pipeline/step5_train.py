@@ -4,14 +4,15 @@
 2. Scorecard: the interpretable benchmark.
 3. Challengers: LightGBM, XGBoost, CatBoost, TabM and an Explainable Boosting Machine,
    each early-stopped on held-out applicants.
-4. Blend: a weighted mean PD of the challengers, the weights chosen on validation
-   (Caruana's ensemble selection, as in the top Kaggle solutions).
+4. Blend: the log-odds of the scorecard and the challengers, weighted by a logistic
+   regression fitted on validation (stacking).
 5. Compare: every model scored on every split. Models are chosen on validation;
    the test split is used only here, as the unbiased estimate.
 
     python -m credit_scoring.pipeline.step5_train                  # every model of the config
     python -m credit_scoring.pipeline.step5_train --sample 20000   # quick run on a sample
     python -m credit_scoring.pipeline.step5_train --only ebm       # retrain one, reuse the others
+    python -m credit_scoring.pipeline.step5_train --only blend     # reweight the saved models
 
 Outputs: artifacts/models/<model>.joblib, artifacts/reports/ (comparison, calibration,
 importance, learning curves, scorecard tables) and the dashboard events.
@@ -35,7 +36,7 @@ import pandas as pd
 from credit_scoring.config import get_paths, load_config, setup_logging
 from credit_scoring.datasets import SPLITS, load_splits
 from credit_scoring.evaluation.metrics import calibration_table, evaluate
-from credit_scoring.models.blend import ensemble_selection, weighted_mean
+from credit_scoring.models.blend import blended_pd, fit_weights
 from credit_scoring.models.boosting import BOOSTERS
 from credit_scoring.models.ebm import EBM
 from credit_scoring.models.neural_net import NeuralNet
@@ -77,7 +78,7 @@ def train(cfg: dict, sample: int | None = None, only: list[str] | None = None) -
     X, y = load_splits(cfg, sample)
     # the machine-learning models, in training order
     challengers = [*cfg["boosting"], *(name for name in OTHER_CHALLENGERS if name in cfg)]
-    blended = [name for name in cfg.get("blend") or [] if name in challengers]
+    blended = [name for name in cfg.get("blend") or [] if name in ["scorecard", *challengers]]
     use_blend = len(blended) > 1
     retrain = set(only or ["scorecard", *challengers])
     emit("plan", models=["scorecard", *challengers, *(["blend"] if use_blend else [])])
@@ -184,13 +185,11 @@ def reload(name: str, X: dict, paths) -> TrainedModel:
 
 
 def blend(models: dict[str, TrainedModel], y_valid) -> TrainedModel:
-    """Weighted mean of the PDs, the weights chosen on validation (see models/blend.py)."""
-    weights = ensemble_selection({name: m.pds["valid"] for name, m in models.items()}, y_valid)
-    log.info("Blend weights: %s", ", ".join(f"{name} {w:.0%}" for name, w in weights.items()))
+    """Weighted sum of the models' log-odds, the weights fitted on validation (see models/blend.py)."""
+    weights = fit_weights({name: m.pds["valid"] for name, m in models.items()}, y_valid)
+    log.info("Blend weights: %s", ", ".join(f"{name} {w:+.2f}" for name, w in weights.items()))
 
-    pds = {
-        split: weighted_mean({name: m.pds[split] for name, m in models.items()}, weights) for split in SPLITS
-    }
+    pds = {split: blended_pd({name: m.pds[split] for name, m in models.items()}, weights) for split in SPLITS}
     return TrainedModel(pds=pds, n_inputs=max(m.n_inputs for m in models.values()), weights=weights)
 
 

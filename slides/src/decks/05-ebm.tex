@@ -1,0 +1,419 @@
+% Deck 5: the Explainable Boosting Machine (InterpretML), a boosted generalised additive model.
+\documentclass[aspectratio=169, 11pt, t]{beamer}
+\usepackage{theme}
+\deck{Explainable Boosting Machine}{ebm}
+\steps{Sum of curves, Boosting, Pairs, Reading}
+
+\begin{document}
+\handbookcover{The accuracy of boosting, the readability of a scorecard}
+
+% ----------------------------------------------------------------------------
+\titleframe{Explainable credit scoring \textperiodcentered\ deck 5 of 8 \textperiodcentered\ glass box}
+  {The accuracy of boosting, the readability of a scorecard}{%
+  \begin{columns}[T, onlytextwidth]
+    \column{0.5\textwidth}\small
+    \textbf{In one sentence.} One learnt curve per feature plus a few pairwise surfaces,
+    summed in log-odds: every decision is read off the curves, exactly.
+    \par\vspace{2mm}\muted{Lou, Caruana, Gehrke and Hooker, \emph{Accurate intelligible models
+    with pairwise interactions}, KDD 2013; InterpretML (Nori et al., 2019).}
+    \column{0.46\textwidth}
+    \stat{\R{ebm.auc}}{test AUC, scorecard \R{scorecard.auc}}\hfill\stat{\R{s.ebm.terms}}{curves
+    and surfaces}\hfill\stat{\R{ebm.gap}}{train $-$ valid AUC}
+  \end{columns}}
+
+\begin{script}{1:15}
+\key{The EBM is the project's best compromise: nearly the accuracy of the trees, the readability of a scorecard.}
+\ask{Is "explainable" a marketing name?}{No, it is structural: the model is a sum of
+one-dimensional curves and a few two-dimensional surfaces, and the explanation of a decision
+is that sum itself, not an approximation of it.}
+This deck is, in my view, the most important result of the project.
+
+The Explainable Boosting Machine comes from Microsoft Research, from Rich Caruana's group, and
+is implemented in the InterpretML library. \cue{read the sentence} It learns one curve per
+feature, plus a few surfaces for pairs of features, and adds them up in log-odds. That is the
+same structure as a scorecard, with curves instead of six-step tables.
+
+The curves are learnt by boosting, which is why it gets close to the trees: an AUC of
+\R{ebm.auc}, against \R{scorecard.auc} for the scorecard. And because the model is a sum, every decision can be read
+exactly from the curves, with no estimation. Its train-validation gap is tiny, like a
+scorecard's.
+
+We will see how the curves are learnt, how pairs are chosen, how to read a decision, and a
+real bug that this readability let us find and fix.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{Intuition}
+\begin{frame}{The model is a sum of curves\tracker{1}}
+  \begin{columns}[c, onlytextwidth]
+    \column{0.58\textwidth}
+    \begin{keybox}
+      $\displaystyle \ln\frac{\text{PD}}{1-\text{PD}} = \beta_0 + \sum\nolimits_{j=1}^{179} f_j(x_j)
+      + \sum\nolimits_{\text{10 pairs}} f_{jk}(x_j, x_k)$
+    \end{keybox}
+    \column{0.38\textwidth}
+    \begin{intuition}A graphic equaliser: one slider curve per feature; the output is the
+    sum.\end{intuition}
+  \end{columns}
+  \par\vspace{1mm}
+  \includegraphics[width=\linewidth]{ebm_curves}
+  \par\scriptsize\muted{The four strongest numeric curves of our EBM; band: $\pm 1$ standard
+  deviation over the 8 bagged models.}
+\end{frame}
+
+\begin{script}{1:45}
+\key{A generalised additive model: each feature adds its own curve's value, plus ten pair terms.}
+\ask{Isn't additivity too restrictive?}{It forbids most interactions, which is why the ten
+pairs are added. The results say the restriction is cheap here: most of the trees' accuracy
+survives it.}
+\cue{point at the formula} Here is the whole model. The log-odds of default is an intercept,
+plus one function per feature, all 179 of them, plus ten functions of two features. That
+family is called a generalised additive model, with pairs: GA two M.
+
+Compare with the scorecard: there, each characteristic contributes a step function with at
+most six steps, for 18 characteristics. Here, every feature contributes a curve with up to a
+thousand steps, learnt from data, and nothing is pre-selected.
+
+\cue{point at the curves} These are four real curves from our model. Read them like this: the
+horizontal axis is the feature's value, the vertical axis is what it adds to the log-odds of
+default. Above zero raises the risk, below lowers it. The shaded band shows how much the curve
+varies across the eight bagged models: wide bands mean "not sure".
+
+The intuition is a graphic equaliser: each feature is a slider with its own curve, and the
+sound you hear is the sum. To explain a decision, you read each slider.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{How it works}
+\begin{frame}{Learning the curves: boosting, one feature at a time\tracker{2}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.56\textwidth}
+    \begin{algo}[Boosting a GAM, as InterpretML 0.7 runs it]
+      \footnotesize
+      bin every feature ($\le$ 1,024 bins); all $f_j = 0$\par
+      \textbf{smoothing}, 75 rounds, each feature $j$ in turn:\par
+      \hspace{4mm}2-leaf tree on $x_j$ at a \emph{random} cut; $f_j \mathrel{+}= 0.015 \times$ tree\par
+      \textbf{then repeat}:\par
+      \hspace{4mm}\textbf{sweep}: every feature's best 2-leaf tree, gain only\par
+      \hspace{4mm}\textbf{greedy}, $10 \times 179$ steps: the feature with the largest\par
+      \hspace{8mm}gain; $f_j \mathrel{+}= 0.015 \times$ its tree; update its gain\par
+      \textbf{stop}: 100 rounds ($100 \times 179$ steps) without progress
+    \end{algo}
+    \scriptsize Leaf values: Newton steps $-G/(H+\lambda)$, as in XGBoost. A curve is the sum
+    of thousands of tiny single-feature trees.
+    \column{0.40\textwidth}
+    \begin{itemize}\small
+      \item \textbf{One feature per tree}: the model stays additive
+      \item \textbf{Tiny steps}: correlated features share the signal
+      \item \textbf{Smoothing first}: random cuts give each curve a smooth basic shape
+      \item \textbf{Original EBM} (Lou et al., 2012): purely cyclic, every feature every round
+    \end{itemize}
+  \end{columns}
+\end{frame}
+
+\begin{script}{2:15}
+\key{Boosting trees that each see one feature gives an additive model.}
+\ask{Doesn't greedy boosting let the strongest feature take everything?}{No: every step adds
+only 1.5\% of a Newton step, and that feature's gain is updated after it: as the feature
+improves, its gain falls and another takes over.}
+How are the curves learnt? With the boosting machinery of the previous decks, plus one
+restriction: every tree uses one feature and has two leaves, valued by Newton steps as in
+XGBoost, shrunk to 1.5 percent. Since no tree sees two features, the model stays a sum of
+one-dimensional functions: each curve is the sum of its tiny trees.
+
+\cue{point at the algorithm} The library version we use has two phases. First, 75 smoothing
+rounds: each feature in turn gets a two-leaf tree cut at a random point, which gives each
+curve a smooth basic shape. Then the main phase repeats
+two moves. A sweep measures what every feature's best next tree would gain, without applying
+anything. Then ten times 179 greedy steps each boost the feature that gains most, and update
+its gain. Training stops when the validation loss has not improved for 100 rounds, a hundred
+times 179 steps.
+
+\cue{right column} Why such small steps? A feature boosted to completion first would absorb
+the signal it shares with correlated features; with tiny steps, they share it. The 2012 EBM
+visits every feature every round; the greedy schedule spends its steps where the gain is.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{Pairs: the few interactions worth a surface\tracker{3}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.5\textwidth}
+    \begin{enumerate}\small
+      \item Boost the 179 curves first
+      \item \textbf{FAST} (Lou et al., 2013): score all $\binom{179}{2} = 15{,}931$ pairs by a
+        quick four-quadrant fit of the residuals
+      \item Keep the 10 strongest; boost each as a surface on $64 \times 64$ bins
+    \end{enumerate}
+    \scriptsize\textbf{Strongest:} \R{s.ebm.top_pairs}
+    \begin{intuition}The curves leave residuals; FAST asks which pairs explain them
+    best.\end{intuition}
+    \column{0.46\textwidth}
+    \includegraphics[width=\linewidth]{ebm_pair}
+    \par\scriptsize\muted{The strongest numeric pair of our EBM, in log-odds added. Red raises
+    the risk.}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:45}
+\key{Pairs are added only where the curves leave structure in the residuals; FAST finds them cheaply.}
+\ask{Why only ten pairs?}{Each pair is a surface to review, and the default of three per
+feature would have been hundreds and far too slow. Ten is our compromise between accuracy and
+review work.}
+Pure additivity misses interactions: for instance, a high credit amount may be risky only when
+the annuity is also high. The EBM adds a few pairs, chosen in two stages.
+
+First, all main-effect curves are boosted. What they cannot explain stays in the residuals.
+\cue{point at the list} Then FAST, an algorithm from the 2013 paper, scores every pair of
+features: almost sixteen thousand pairs here. For each, it fits a very quick model, four
+quadrants defined by one threshold on each feature, to the residuals, and measures the gain.
+That is cheap enough to run on every pair.
+
+We keep the ten strongest pairs, and boost each one as a two-dimensional surface, on a
+64-by-64 grid of bins, with the same one-term-at-a-time boosting.
+
+\cue{point at the heatmap} Here is the strongest numeric pair of our model. Red cells add risk,
+blue cells remove it. The surface is what the two features do together, beyond their own
+curves.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{In our project}
+\begin{frame}{Settings: bagging, early stopping, and one penalty}
+  \footnotesize\renewcommand{\arraystretch}{1.18}
+  \begin{tabularx}{\textwidth}{@{}llY@{}}
+    \toprule
+    Setting & Ours & What it does \\
+    \midrule
+    \texttt{outer\_bags} & 8 & Eight models, each on its own random 85\%, averaged; their spread
+      gives the error bands \\
+    \texttt{validation\_size} & 0.15 & Each bag early-stops on its own 15\% (100 rounds of patience) \\
+    \texttt{learning\_rate} & 0.015 & Tiny steps, one feature at a time \\
+    \texttt{max\_leaves} & 2 & Each step is a single split of one feature \\
+    \texttt{max\_bins} & 1,024 & Up to 1,024 steps per curve; 64 per side for pairs \\
+    \texttt{interactions} & 10 & Pairs kept by FAST (default: 3 per feature, far too slow here) \\
+    \texttt{reg\_lambda} & \R{s.ebm.lambda} & L2 on every step: $-G/(H+\lambda)$; see the next
+      slides \\
+    \texttt{missing} & separate & Missing values get their own value on each curve \\
+    \bottomrule
+  \end{tabularx}
+  \par\vspace{1mm}\scriptsize\muted{InterpretML 0.7.8 defaults otherwise. The EBM uses its own
+  validation inside the training split; our validation split is not used to fit it.}
+\end{frame}
+
+\begin{script}{1:30}
+\key{Eight bagged EBMs averaged; tiny single-split steps; one L2 penalty that we added for a reason.}
+\ask{Why does the EBM not use our validation split?}{The library builds its own validation set
+per bag, from the training applicants, so that every bag stops at its own point. Our
+validation split stays untouched by it, which keeps the comparison fair.}
+Our settings. Most are InterpretML's defaults; four matter.
+
+\cue{first row} Outer bags: the library trains eight EBMs, each on a different random 85
+percent of the training applicants, each early-stopped on its own remaining 15 percent, and
+averages their curves. Averaging smooths the curves, and the spread between the eight gives
+the error bands we saw.
+
+\cue{middle rows} The learning rate of 0.015 and two leaves per tree: every step is a single
+split of a single feature, moved a tiny amount. Up to 1,024 bins per feature, so a curve can
+have up to a thousand steps. Ten pairs, instead of the default of three per feature, which
+would have been far too slow on 179 features.
+
+\cue{reg\_lambda row} And one setting we added after training the first version: an L2
+penalty of ten on every step. Without it, the first EBM had a serious flaw, which the reason
+codes revealed. That story is two slides ahead, after we see how to read a decision.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{Reading one decision, exactly\tracker{4}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.58\textwidth}
+    \includegraphics[width=\linewidth]{ebm_applicant}
+    \column{0.38\textwidth}
+    \begin{itemize}\small
+      \item Applicant \R{example.id}: start from the intercept, add each term read off its curve
+      \item The sum \emph{is} the model's log-odds: \R{s.ebm.example_log_odds}, PD
+        \R{s.ebm.example_pd}
+      \item No approximation: the explanation is the model
+    \end{itemize}
+    \begin{intuition}A receipt: every line is an item from the menu, and the total is what
+    you pay.\end{intuition}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:45}
+\key{An EBM's explanation is exact: the terms of the sum are the reasons.}
+\ask{How does this compare with SHAP for the trees?}{For the trees, SHAP values are computed
+after the fact from a thousand trees or more. Here the contributions are the model itself, and
+in deck 8 they serve directly as the EBM's SHAP values.}
+This is the payoff of additivity.
+
+\cue{point at the bars} Here is our example applicant, the same one as in the scorecard deck.
+We start from the intercept, the grey bar, which is the log-odds of a baseline applicant.
+Then each term adds its value, read directly off its curve at this applicant's value: black
+bars push the risk up, light bars push it down. The seven largest are shown; the remaining
+terms are grouped in the last bar.
+
+\cue{point at the green line} Where the sum lands is the model's log-odds for this applicant,
+which converts to the PD shown. That is not an approximation of the model: it is the model.
+Nothing else enters the prediction.
+
+Compare with the boosted trees, where an explanation has to be computed after the fact from
+hundreds of trees, by SHAP. With the EBM, the explanation and the prediction are the same
+computation. Like a receipt: each line is an item, and the total is what you pay.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{A glass box shows its own bugs: the missing annuity\tracker{4}}
+  \centering\scriptsize\setlength{\tabcolsep}{6pt}
+  \begin{tabular}{@{}lrrrr@{}}
+    \toprule
+    value for a \textbf{missing} & train & of whom & \multicolumn{2}{c}{log-odds added} \\
+    \cmidrule(l){4-5}
+    & applicants & defaulted & $\lambda = 0$ & $\lambda = \R{s.ebm.lambda}$ \\
+    \midrule
+    \EbmMissingRows
+    \bottomrule
+  \end{tabular}
+  \par\vspace{3mm}\raggedright
+  \begin{columns}[T, onlytextwidth]
+    \column{0.48\textwidth}
+    \footnotesize
+    No defaults among them, so every step on that feature moves the value by
+    $-G/H = -\sum p_i \big/ \sum p_i(1-p_i) \approx -1$ times the learning rate: the step
+    never shrinks as the PD falls, so the value slid, step after step.
+    \column{0.48\textwidth}
+    \begin{itemize}\small
+      \item \textbf{Found by} the reason codes: two test applicants with a PD below one in a
+        million
+      \item \textbf{Fix}: an L2 penalty, $-G/(H+\lambda)$. With $H \approx \R{s.ebm.missing_h}$
+        and shrinking, $\lambda = \R{s.ebm.lambda}$ stops the slide; bins of thousands barely
+        notice
+      \item \textbf{Test AUC}: \R{s.ebm.auc_before} before, \R{s.ebm.auc_after} after
+    \end{itemize}
+  \end{columns}
+\end{frame}
+
+\begin{script}{2:15}
+\key{The reason codes exposed an absurd curve value; one line of regularisation fixed it, and accuracy improved.}
+\ask{Would the boosted trees have the same problem?}{Much less: in a tree, missing values join
+one side of a split, with other applicants, and our leaves need at least 200 applicants
+(LightGBM) or a hessian of 30 (XGBoost). The EBM gave missing values a value of their own,
+set by nine applicants.}
+This is a real story from the project, and the best argument for glass-box models.
+
+When we computed the reason codes, two test applicants had an EBM PD below one in a million.
+Reading the curves explained it at once. \cue{point at the table} Annuity, the monthly payment,
+is missing for nine training applicants, and none of them defaulted. The EBM gives missing
+values their own value on each curve, and that value had reached minus 62 in log-odds.
+
+Why so extreme? Take the Newton step for that value. With no defaults, G is the sum of the
+PDs and H the sum of PD times one minus PD. For a small PD their ratio is about one, and it
+never shrinks as the PD falls. So every step on that feature pushed the value down by the
+learning rate, and over thousands of steps it slid to minus 62.
+
+The fix is the L2 penalty of the Newton step: minus G over H plus lambda. For these nine
+applicants, H is below one and shrinking, so lambda of ten stops the slide. For bins of
+thousands of applicants, H is in the hundreds and lambda barely matters. After retraining, the
+values are those of the last column, and the test AUC went up, not down.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{Results}
+\begin{frame}{Results: most of the gain, none of the opacity}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.47\textwidth}
+    \small
+    \begin{tabularx}{\linewidth}{@{}Yr@{}}
+      \toprule
+      AUC & \R{ebm.auc} \\
+      \quad\muted{95\% interval} & \muted{\R{ebm.auc_ci}} \\
+      Gini \,/\, KS & \R{ebm.gini} \,/\, \R{ebm.ks} \\
+      Calibration error (ECE) & \R{ebm.ece} \\
+      Hosmer--Lemeshow $p$ & \R{ebm.hl_p} \\
+      Train $-$ valid AUC & \R{ebm.gap} \\
+      Bad rate at \R{approval.rate} approval & \R{approval.ebm.bad_rate} \\
+      Training & \R{ebm.minutes} min \\
+      \bottomrule
+    \end{tabularx}
+    \column{0.49\textwidth}
+    \begin{itemize}\small
+      \item \textbf{\R{delta.ebm_scorecard} AUC over the scorecard} (paired interval
+        \R{delta.ebm_scorecard_ci}): most of the blend's \R{delta.scorecard}
+      \item The blend adds only \R{delta.blend_ebm} over the EBM
+      \item \R{approval.ebm.reduction} fewer defaults than the scorecard among the approved,
+        same volume
+      \item Same first reason as the blend for \R{agree.ebm.first} of the refusals they share
+    \end{itemize}
+  \end{columns}
+  \begin{inproject}Overfitting almost nil, like the scorecard; accuracy close to the trees; every
+  decision exact to explain. The strongest candidate for production in this project.\end{inproject}
+\end{frame}
+
+\begin{script}{1:45}
+\key{The EBM recovers most of the trees' accuracy while staying exactly explainable.}
+\ask{Then why keep the blend at all?}{The blend is still more accurate, and it is a useful
+challenger: a common set-up decides with the readable model and flags the cases where the two
+disagree for review.}
+The numbers. \cue{point at the table} An AUC of 0.791, a Gini of 0.58, calibrated, and a
+train-validation gap close to zero: the additive structure barely overfits.
+
+\cue{point at the bullets} The key comparison: the EBM gains about four AUC points over the
+scorecard, with a tight paired interval. That is most of what the blend gains. What the blend
+adds on top of the EBM is real but small: \R{delta.blend_ebm}. In lending terms, at the same
+approval rate, the EBM lets through \R{approval.ebm.reduction} fewer future defaulters than the
+scorecard.
+
+And its reasons agree with the blend's: for applicants both refuse, the EBM gives the same
+first reason in \R{agree.ebm.first} of cases.
+
+So my recommendation from this project: the EBM is the strongest candidate for production. It
+gets most of the accuracy, it keeps the scorecard's property that every decision can be read
+exactly, and we have just seen that readability catches errors.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{Verdict}
+\begin{frame}{Advantages and drawbacks}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.48\textwidth}
+    \begin{verdict}{Advantages}
+      \pro \textbf{Exactly explainable}: the curves are the model; reasons are read, not estimated
+      \pro \textbf{Accurate}: \R{delta.ebm_scorecard} AUC over the scorecard, close to the trees
+      \pro \textbf{Barely overfits} (gap \R{ebm.gap}), and calibrated
+      \pro \textbf{Auditable and editable}: a wrong curve is visible, and can be fixed or
+        constrained
+      \pro \textbf{Uses every input}, no manual binning or selection
+    \end{verdict}
+    \column{0.48\textwidth}
+    \begin{verdict}{Drawbacks}
+      \con \textbf{Review work}: \R{s.ebm.terms} curves and surfaces instead of 18 short tables
+      \con \textbf{Free-form curves}: may be non-monotonic or jagged; check or constrain them
+      \con \textbf{Few interactions}: ten pairs; anything richer is lost
+      \con \textbf{Rare values are fragile}: tiny bins need regularisation (our missing annuity)
+      \con \textbf{Slower than a scorecard} to train (\R{ebm.minutes} min, 8 bags); a niche
+        library
+    \end{verdict}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:30}
+\key{Exact explanations and near-tree accuracy; the cost is review work on many free-form curves.}
+\ask{Can we force a curve to be monotonic?}{Yes. InterpretML can make a curve monotonic after
+fitting, and that is the recommended route; it is the next step for features where the business
+expects a direction, like the external scores.}
+The balance sheet for the EBM.
+
+\cue{left column} It is exactly explainable: the curves are the model. It is accurate, with
+most of the gain of the trees. It barely overfits and is calibrated. It is auditable and
+editable: we saw a wrong value spotted and fixed, and curves can be constrained or edited by
+hand. And it uses every input, with no manual binning or selection.
+
+\cue{right column} The costs. There is review work: almost 190 curves and surfaces to check,
+against 18 short tables. The curves are free-form, so they can be jagged or non-monotonic where
+the business expects a direction, and must be checked or constrained. Only ten interactions:
+anything richer is out of reach. Rare values are fragile, as the missing annuity showed. And it
+takes longer to train than a scorecard, with a smaller ecosystem than the boosting libraries.
+
+Next, a completely different family: a neural network.
+\end{script}
+
+\end{document}

@@ -1,0 +1,456 @@
+% Deck 1: the WoE logistic-regression scorecard (models/woe.py, models/scorecard.py).
+\documentclass[aspectratio=169, 11pt, t]{beamer}
+\usepackage{theme}
+\deck{The scorecard}{scorecard}
+\steps{Bin, WoE, Select, Fit, Points}
+
+\begin{document}
+\handbookcover{A logistic regression a regulator can read}
+
+% ----------------------------------------------------------------------------
+\titleframe{Explainable credit scoring \textperiodcentered\ deck 1 of 8 \textperiodcentered\ the benchmark}
+  {A logistic regression a regulator can read}{%
+  \begin{columns}[T, onlytextwidth]
+    \column{0.5\textwidth}\small
+    \textbf{In one sentence.} Cut each characteristic into a few bins, give every bin a number
+    of points, add the points: the total score maps to a PD through a logistic regression.
+    \par\vspace{2mm}\muted{Family: generalised linear model on binned inputs. Decades of use in
+    retail lending.}
+    \column{0.46\textwidth}
+    \stat{\R{scorecard.auc}}{test AUC}\hfill\stat{\R{scorecard.characteristics}}{characteristics}\hfill
+    \stat{\R{s.sc.seconds}\,s}{to train}
+  \end{columns}}
+
+\begin{script}{1:15}
+\key{The scorecard is our benchmark for readability: everything else is measured against it.}
+\ask{Why start with the weakest model?}{Because it is the one a bank already trusts. Every
+other model has to justify its complexity against it.}
+We start with the scorecard, and on purpose: it is the least accurate model of the project,
+but it is the one every credit risk team knows, and the one a regulator can read line by
+line.
+
+The idea fits in one sentence. \cue{read the sentence} Each characteristic of the applicant,
+say the external credit score or the time since the last late payment, is cut into a few
+bins. Each bin is worth some points. You add the points, and the total score maps to a
+probability of default.
+
+Underneath, it is a logistic regression, which is a generalised linear model. What makes it
+a scorecard is the preparation of the inputs, the binning and the weight of evidence, and the
+scaling of the result into points. We will go through five steps: bin, compute the weight of
+evidence, select, fit, and scale to points. Ours uses 18 characteristics, trains in about
+half a minute, and reaches an AUC of \R{scorecard.auc}.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{Intuition}
+\begin{frame}{A checklist of points}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.47\textwidth}
+    \footnotesize
+    \begin{tabular}{@{}lrr@{}}
+      \toprule
+      \texttt{EXT\_SOURCE\_MEAN} & bad rate & points \\
+      \midrule
+      up to 0.304 & 22.8\% & 19 \\
+      0.304 to 0.384 & 14.4\% & 24 \\
+      0.384 to 0.462, or missing & 9.9\% & 29 \\
+      0.462 to 0.564 & 6.3\% & 34 \\
+      0.564 to 0.666 & 3.8\% & 39 \\
+      above 0.666 & 2.2\% & 45 \\
+      \bottomrule
+    \end{tabular}
+    \par\vspace{1mm}\scriptsize\muted{One characteristic of our card (training applicants).
+    The other 17 work the same way.}
+    \column{0.48\textwidth}
+    \begin{intuition}Like an insurance tariff: each answer on the form is worth a fixed number of
+    points, read from a table. The total decides. Nothing is hidden: the table \emph{is} the
+    model.\end{intuition}
+    \begin{itemize}\small
+      \item Score = sum of 18 points; higher = safer
+      \item 600 points = odds of 50 repayers to 1 defaulter
+      \item $+20$ points = the odds double
+    \end{itemize}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:30}
+\key{The model is a table: one row per bin, one number of points per row.}
+\ask{Why do points rise in equal steps of about five?}{Because the bins were made monotonic
+and the WoE values happen to be roughly evenly spaced for this characteristic. That is a
+property of this one, not a rule.}
+Here is one real row of our scorecard, before any maths.
+
+\cue{point at the table} The characteristic is the mean of the three external credit scores
+that Home Credit bought from credit bureaus. It is cut into six bins. In the lowest bin,
+almost 23 percent of applicants defaulted; in the highest, about 2 percent. And each bin
+carries points: 19 for the riskiest, 45 for the safest.
+
+Notice the third row: missing values have been merged into a middle bin, because their
+default rate is close to it. Missing is a piece of information, not a problem.
+
+The intuition is an insurance tariff. Each answer on the form is worth a fixed number of
+points, you read them from a table, you add them up. The table is the whole model. Nothing
+is hidden.
+
+The total is a score: higher means safer. It is calibrated so that 600 points means odds of
+fifty repayers to one defaulter, and every 20 extra points doubles those odds. Now let us
+see how the table is built.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{How it works}
+\begin{frame}{Bin each characteristic: fine classes, then coarse classes\tracker{1}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.5\textwidth}
+    \includegraphics[width=\linewidth]{sc_bins}
+    \column{0.46\textwidth}
+    \begin{enumerate}\small
+      \item \textbf{Fine classing}: 20 quantile bins (numbers) or one bin per category; categories
+        under 0.5\% of applicants pooled into \texttt{OTHER}
+      \item \textbf{Coarse classing}: merge neighbours until
+        \begin{itemize}\footnotesize
+          \item every bin holds $\geq$ 5\% of applicants
+          \item the bad rate only rises or only falls
+          \item at most 6 bins remain
+        \end{itemize}
+      \item \textbf{Missing values}: their own bin if frequent enough, else pooled with the
+        closest bin
+    \end{enumerate}
+  \end{columns}
+  \begin{intuition}Each rule buys stability: big bins have reliable bad rates, and a monotonic
+  curve is one an analyst can defend.\end{intuition}
+\end{frame}
+
+\begin{script}{2:00}
+\key{Binning trades detail for stability: six reliable steps instead of a noisy curve.}
+\ask{Doesn't binning throw information away?}{Yes, everything inside a bin is treated alike.
+That is the main accuracy cost of the scorecard, and what the EBM recovers later with up to
+a thousand bins.}
+Step one: binning. \cue{point at the grey dots} The grey dots are the fine classes: we cut the
+characteristic into 20 bins with equal numbers of applicants, and plot the default rate of
+each. The relationship is clear but noisy.
+
+Then coarse classing merges neighbouring bins, under three rules. Every bin must hold at
+least five percent of applicants, so that its default rate is estimated on thousands of
+people and stays stable from one sample to the next. The default rate must be monotonic: if
+a higher external score sometimes meant more risk, nobody could defend the card. And at most
+six bins remain. \cue{point at the blue steps} The blue steps are the result.
+
+Categories get the same treatment: rare ones, under half a percent of applicants, are pooled
+into "other". Missing values get their own bin if there are enough of them, otherwise they
+join the bin with the closest default rate.
+
+Every rule here trades detail for stability. That is the philosophy of the scorecard, and
+also its accuracy cost: within a bin, everybody is treated the same.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{Weight of evidence and information value\tracker{2}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.43\textwidth}
+    \begin{keybox}
+      $\displaystyle \text{WoE}_i = \ln\frac{g_i / G}{b_i / B}$\\[1.5mm]
+      $\displaystyle \text{IV} = \sum_i \Big(\frac{g_i}{G} - \frac{b_i}{B}\Big)\,\text{WoE}_i$
+    \end{keybox}
+    \scriptsize $g_i, b_i$: repayers and defaulters in bin $i$; $G, B$: in total (0.5 added to
+    every count so that WoE stays finite).
+    \par\vspace{1.5mm}
+    \begin{intuition}[Why WoE] $\text{WoE}_i = \ln(g_i/b_i) - \ln(G/B)$: the bin's log-odds of
+    repaying, measured from the average. Ready for a logistic regression.\end{intuition}
+    \column{0.54\textwidth}
+    \scriptsize\textbf{\texttt{EXT\_SOURCE\_MEAN}}, the strongest characteristic, binned for the
+    card\par\vspace{1mm}\setlength{\tabcolsep}{2.5pt}
+    \begin{tabular}{@{}lrrrrr@{}}
+      \toprule
+      bin & share & bad rate & WoE & IV & points \\
+      \midrule
+      \ScWoeRows
+      \bottomrule
+    \end{tabular}
+    \par\vspace{1.5mm}
+    IV of this characteristic: \textbf{\R{s.sc.iv}}. Rule of thumb: $<$0.02 useless,
+    0.1--0.3 medium, $>$0.3 strong, above 0.5 check for leakage.
+  \end{columns}
+\end{frame}
+
+\begin{script}{2:00}
+\key{The WoE of a bin is its log-odds measured from the average; the IV sums how far the bins are from it.}
+\ask{Why not one-hot the bins instead?}{One-hot with a logistic regression would fit the same
+bin rates, but with one coefficient per bin: more parameters, and the signs could flip. WoE
+gives one coefficient per characteristic.}
+Step two: each bin gets a weight of evidence. \cue{point at the formula} It compares the
+share of all repayers who fall in the bin with the share of all defaulters who fall in it.
+Positive WoE: the bin holds more than its share of repayers, so it is safer than average.
+
+Here is the reason scorecards use it. Rearrange the formula and you get: the log-odds of
+default in the bin equals the portfolio's log-odds, minus the WoE. So the WoE is exactly the
+bin's log-odds measured from the average. Replace each value by its bin's WoE, and the
+characteristic becomes linear in log-odds, which is precisely what a logistic regression
+expects.
+
+\cue{point at the table} For our external score: the riskiest bin has a WoE of minus 1.2,
+the safest plus 1.3.
+
+The information value summarises a whole characteristic: how different the bins are,
+weighted by how many people they hold. It is the standard screening statistic. Ours is 0.59
+for this characteristic, which is very strong; above 0.5 the rule of thumb says check for
+leakage. Here there is none: these scores are bought from bureaus before the loan.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{Select: \R{s.sc.all} candidates down to \R{s.sc.final}\tracker{3}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.44\textwidth}
+    \vspace{2mm}
+    \begin{tikzpicture}
+      \foreach \n/\t/\y in {\R{s.sc.all}/candidates/0, \R{s.sc.iv_kept}/{IV in [0.02, 0.8]}/1,
+          \R{s.sc.corr_kept}/{correlation $<$ 0.7, cap 20}/2, \R{s.sc.final}/right signs/3} {
+        \fill[accent!\fpeval{30+20*\y}] (0,-\y*10mm) rectangle (\fpeval{28*\n/\R{s.sc.all}} mm,-\y*10mm-7mm);
+        \node[font=\small\bfseries, anchor=west, text=ink] at (30mm,-\y*10mm-2.2mm) {\n};
+        \node[font=\scriptsize, anchor=west, text=muted] at (30mm,-\y*10mm-5.4mm) {\t};
+      }
+    \end{tikzpicture}
+    \par\vspace{1mm}\scriptsize\muted{Bar length: number of characteristics.}
+    \column{0.46\textwidth}
+    \begin{enumerate}\small
+      \item \textbf{IV filter}: below 0.02, no signal; above 0.8, suspect leakage
+      \item \textbf{Correlation walk}: by decreasing IV, keep a characteristic only if its WoE
+        correlates below 0.7 with every one kept. \R{s.sc.examined} examined,
+        \R{s.sc.correlated} rejected, stop at 20
+      \item \textbf{Sign check}: refit until every coefficient has the right sign. Dropped:
+        \R{s.sc.dropped}
+    \end{enumerate}
+  \end{columns}
+  \begin{inproject}Correlated inputs make coefficients unstable and their signs arbitrary; a card
+  must read the same way every year.\end{inproject}
+\end{frame}
+
+\begin{script}{1:45}
+\key{Selection keeps strong, non-redundant characteristics whose effect reads the right way.}
+\ask{Age was dropped: isn't age predictive?}{Alone, yes. With the external scores and
+employment length already on the card, its coefficient came out with the wrong sign: its
+information was already there. A card cannot say "older is riskier" when the data says the
+opposite.}
+Step three: choose which characteristics go on the card. We start from all 179 inputs.
+
+\cue{top bar} First, an information value filter. Below 0.02 there is no useful signal. Above
+0.8 we suspect leakage, a variable that secretly contains the outcome. 87 survive.
+
+\cue{second bar} Then a correlation walk. We go down the list by decreasing IV, and keep a
+characteristic only if its WoE has a correlation below 0.7 with everything kept so far. Why?
+Two strongly correlated inputs make a regression unstable: the coefficients can swing and
+even change sign between two samples. We stop at 20 characteristics, which is a design
+choice for readability.
+
+\cue{last bar} Finally, a sign check, which is the next slide. Two characteristics were
+dropped there: the card balance at the bureau, and age. That leaves 18.
+
+This is where a scorecard loses accuracy by design: 18 inputs out of 179. For instance, no
+characteristic on the card measures debt relative to income, and we will see that cost in
+the reason codes.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{Fit: a logistic regression on the WoE values\tracker{4}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.52\textwidth}
+    \begin{keybox}
+      $\displaystyle \ln\frac{\text{PD}}{1-\text{PD}} = \alpha + \sum_{j=1}^{18} \beta_j\,
+      \text{WoE}_j(x_j)$
+    \end{keybox}
+    \begin{itemize}\small
+      \item Maximum likelihood, light L2 penalty ($C = 1$)
+      \item Alone, a characteristic gets $\beta \approx -1$: its WoE already is its log-odds
+        ($-1$ exactly, unsmoothed and unpenalised)
+      \item Together, $-1 < \beta_j < 0$: each keeps the evidence the others lack
+      \item Ours: $\alpha = \R{s.sc.intercept}$, $\beta = \R{s.sc.coef_ext}$ for
+        \texttt{EXT\_SOURCE\_MEAN}
+    \end{itemize}
+    \column{0.44\textwidth}
+    \begin{algo}[Sign check]
+      \textbf{repeat}\par
+      \hspace{3mm}fit the regression on the kept characteristics\par
+      \hspace{3mm}\textbf{if} every $\beta_j < 0$: \textbf{stop}\par
+      \hspace{3mm}drop the wrong-signed one with the lowest IV\par
+    \end{algo}
+    \begin{intuition}More evidence of "good" must lower the PD. A positive $\beta$ means its
+    neighbours reversed the effect: true in the data, unreadable on a card.\end{intuition}
+  \end{columns}
+\end{frame}
+
+\begin{script}{2:00}
+\key{A logistic regression on WoE inputs, constrained so that every effect reads the right way.}
+\ask{Isn't dropping a significant variable a loss of accuracy?}{A small one, and it buys a
+card whose every line is defensible. Here the two dropped characteristics cost almost
+nothing, because others carry their information.}
+Step four: fit the model. \cue{point at the formula} It is a plain logistic regression: the
+log-odds of default is an intercept plus one coefficient times the WoE of each characteristic.
+Fitted by maximum likelihood on the training applicants, with a light ridge penalty.
+
+Here is a nice consequence of the WoE. If you fit one characteristic alone, the coefficient
+is minus one, up to the small smoothing and penalty, because the WoE already is the bin's
+log-odds. With 18 characteristics together, each coefficient lands between minus one and
+zero: it keeps only the part of its evidence that the others do not already carry. Our
+external score's coefficient is \R{s.sc.coef_ext}.
+
+Now the sign check. With WoE defined as good over bad, more evidence of good must lower the
+PD: every coefficient must be negative. When one comes out positive, the characteristic's
+effect has been reversed by correlated neighbours. Statistically it may be fine, but on a
+printed card it would say, for example, that a better history raises the risk. So we drop
+the weakest wrong-signed characteristic and refit, until all signs are right.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{Points: from log-odds to a printed score\tracker{5}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.5\textwidth}
+    \begin{keybox}
+      $\text{score} = \text{offset} + \text{factor}\cdot\ln(\text{odds of repaying})$\\[1mm]
+      \footnotesize factor $= 20 / \ln 2 = \R{s.sc.factor}$ \quad
+      offset $= 600 - \text{factor}\cdot\ln 50 = \R{s.sc.offset}$
+    \end{keybox}
+    \small Points of bin $i$ of characteristic $j$ (18 on the card):\par
+    \centerline{$\text{points}_{ij} = -\big(\beta_j\,\text{WoE}_{ij} + \tfrac{\alpha}{18}\big)\,
+    \text{factor} + \tfrac{\text{offset}}{18}$}
+    \par\vspace{1mm}
+    \begin{itemize}\small
+      \item 600 points: odds 50:1, PD \R{s.sc.score_600_pd}
+      \item Each point is $1/\R{s.sc.factor}$ of a log-odds: the unit of every reason code
+        in deck 8
+    \end{itemize}
+    \column{0.46\textwidth}
+    \tiny\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{0.92}
+    \textbf{\footnotesize Applicant \R{example.id}}\par\vspace{0.6mm}
+    \begin{tabular}[t]{@{}lrr@{}}
+      \ScCardRows
+    \end{tabular}
+    \par\vspace{1mm}\footnotesize
+    Total \textbf{\R{s.sc.example_score} points} $\rightarrow$ PD \textbf{\R{s.sc.example_pd}}
+    \par\scriptsize\muted{Value of each characteristic, and its points.}
+  \end{columns}
+\end{frame}
+
+\begin{script}{2:00}
+\key{The score is a linear rescaling of the log-odds: 20 points double the odds.}
+\ask{Why 600 and 50 to 1?}{Pure convention, chosen so that scores are positive and readable.
+Any bank picks its own anchor; only the 20 points per doubling matters for interpretation.}
+Step five: turn the regression into points. This is only a change of units, but it is what
+makes the card printable.
+
+\cue{point at the formula} The score is an offset plus a factor times the log of the odds of
+repaying. We choose two anchors: 600 points means odds of 50 to 1, and 20 more points double
+the odds. That gives a factor of 28.85 points per unit of log-odds, and an offset of 487.
+
+Because the model is additive, the score splits into one number of points per bin: the
+coefficient times the WoE, plus an equal share of the intercept and the offset. Rounded to
+integers, that is the printed table.
+
+\cue{point at the applicant} Here is a real test applicant, the one we follow through the
+whole series. Each line is a characteristic, its value, and the points it earns. Add them:
+that is the total score, \R{s.sc.example_score} points, which maps to a PD of
+\R{s.sc.example_pd}. This applicant would be refused, and you can see exactly which lines
+cost the most points against the safest bins. Anybody can recompute this by hand.
+
+Keep the factor in mind: every reason code later is expressed in these points.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{Results}
+\begin{frame}{Results on the test split}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.5\textwidth}
+    \includegraphics[width=\linewidth]{sc_scores}
+    \par\scriptsize\muted{Median score: repayers \R{s.sc.median_repaid}, defaulters
+    \R{s.sc.median_defaulted}. The overlap is what no card can separate.}
+    \column{0.46\textwidth}
+    \small
+    \begin{tabularx}{\linewidth}{@{}Yr@{}}
+      \toprule
+      AUC & \R{scorecard.auc} \\
+      \quad\muted{95\% interval} & \muted{\R{scorecard.auc_ci}} \\
+      Gini \,/\, KS & \R{scorecard.gini} \,/\, \R{scorecard.ks} \\
+      Calibration error (ECE) & \R{scorecard.ece} \\
+      Hosmer--Lemeshow $p$ & \R{scorecard.hl_p} \\
+      Train $-$ valid AUC & \R{scorecard.gap} \\
+      Bad rate at \R{approval.rate} approval & \R{approval.scorecard.bad_rate} \\
+      \bottomrule
+    \end{tabularx}
+    \par\vspace{2mm}
+    \begin{inproject}No overfitting at all and well calibrated, but the blend leads by
+    \R{delta.scorecard} AUC: \R{approval.scorecard.refused_defaults} of future defaulters
+    refused, against \R{approval.blend.refused_defaults}.\end{inproject}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:45}
+\key{Stable and calibrated, but the least accurate: the price of 18 binned characteristics.}
+\ask{Could a better scorecard close the gap?}{Partly: more characteristics, interactions
+built by hand, finer bins. Teams do that for weeks. The EBM in deck 5 does it automatically
+and keeps the readability.}
+How does it perform on the untouched test split?
+
+\cue{point at the figure} The scores of repayers, in grey, sit clearly higher than those of
+defaulters, in black: median \R{s.sc.median_repaid} points against \R{s.sc.median_defaulted}. But the two distributions overlap a lot,
+and that overlap is what limits the AUC.
+
+\cue{point at the table} AUC 0.75, Gini 0.50. Two strengths stand out. The gap between
+training and validation AUC is zero: the card does not overfit at all, thanks to big bins and
+19 parameters. And it is calibrated: the expected calibration error is about a quarter of a percentage point,
+and the Hosmer-Lemeshow test does not reject it.
+
+The weakness is accuracy. At 80 percent approval, the approved applicants default at
+\R{approval.scorecard.bad_rate}, against \R{approval.blend.bad_rate} for the blend. Put the
+other way, the card refuses \R{approval.scorecard.refused_defaults} of the applicants who will
+default; the blend refuses \R{approval.blend.refused_defaults}. For a bank, that difference is
+money and it is far outside the noise. The rest of the series is about recovering that gap,
+and at what cost in readability.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{Verdict}
+\begin{frame}{Advantages and drawbacks}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.48\textwidth}
+    \begin{verdict}{Advantages}
+      \pro \textbf{Fully transparent}: a table of 18 characteristics; any decision can be
+        recomputed by hand, any reason read off the card
+      \pro \textbf{Stable}: big monotonic bins, 19 parameters, no overfitting (gap \R{scorecard.gap})
+      \pro \textbf{Calibrated} by construction (ECE \R{scorecard.ece})
+      \pro \textbf{Robust} to outliers and missing values: both fall into bins
+      \pro \textbf{Familiar} to regulators and validators; trains in \R{s.sc.seconds} seconds, scores with additions
+    \end{verdict}
+    \column{0.48\textwidth}
+    \begin{verdict}{Drawbacks}
+      \con \textbf{Least accurate}: AUC \R{scorecard.auc} against \R{blend.auc} for the blend
+      \con \textbf{Uses 18 of \R{data.inputs} inputs}: nothing on debt and income, the second
+        reason of the blend's refusals
+      \con \textbf{No interactions}, and one value per bin: detail inside a bin is lost
+      \con \textbf{Greedy, manual choices}: bin edges, monotonicity, selection order
+      \con \textbf{Constraints cost signal}: the sign check removed age
+    \end{verdict}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:30}
+\key{Use the scorecard where every decision must be recomputed by hand; expect to pay four AUC points.}
+\ask{When would you still choose it?}{For a new portfolio with little data, where stability
+matters more than accuracy, or where the regulator requires a points table.}
+To close, the balance sheet.
+
+\cue{left column} The scorecard's strengths are real. It is fully transparent: the table is
+the model, so any decision can be recomputed by hand and any reason read off the card. It is
+stable: big monotonic bins and 19 parameters cannot overfit, and we measured no gap at all.
+It is calibrated by construction. Outliers and missing values are harmless because they just
+fall into a bin. And validators and regulators know it.
+
+\cue{right column} The drawbacks are just as clear. It is the least accurate model, four AUC
+points behind. It uses only 18 of our 179 inputs, so whole dimensions of risk are invisible
+to it, debt relative to income for instance. It has no interactions, and it treats everybody
+in a bin the same. Its construction is a chain of greedy choices. And readability
+constraints cost signal: the sign check removed age.
+
+So the question for the next decks: can we gain those four points without losing the
+readability? First, the most accurate family: gradient-boosted trees, starting with XGBoost.
+\end{script}
+
+\end{document}

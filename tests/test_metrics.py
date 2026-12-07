@@ -6,6 +6,7 @@ from sklearn.metrics import roc_auc_score
 
 from credit_scoring.evaluation.metrics import (
     approval_curve,
+    approved,
     bootstrap_auc,
     calibration_table,
     evaluate,
@@ -68,3 +69,11 @@ def test_bootstrap_auc_is_paired_and_centred():
     assert aucs.shape == (50, 2)
     np.testing.assert_allclose(aucs["good"], aucs["same"])  # same resamples for every model
     assert abs(aucs["good"].mean() - roc_auc_score(y, good)) < 0.01
+
+
+def test_approved_matches_the_approval_curve():
+    y = np.array([0, 1, 0, 1, 0, 0])
+    pd_ = np.array([0.05, 0.40, 0.10, 0.30, 0.20, 0.15])
+    accepted = approved(pd_, 0.5)
+    np.testing.assert_array_equal(accepted, [True, False, True, False, False, True])
+    assert y[accepted].mean() == approval_curve(y, pd_, [0.5])[0]

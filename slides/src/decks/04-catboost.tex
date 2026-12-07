@@ -1,0 +1,433 @@
+% Deck 4: CatBoost, ordered target statistics and oblivious trees.
+\documentclass[aspectratio=169, 11pt, t]{beamer}
+\usepackage{theme}
+\deck{CatBoost}{catboost}
+\steps{Categories, Leakage, Ordered stats, Symmetric trees}
+
+\begin{document}
+\handbookcover{Boosting that encodes categories without leaking the target}
+
+% ----------------------------------------------------------------------------
+\titleframe{Explainable credit scoring \textperiodcentered\ deck 4 of 8 \textperiodcentered\ gradient boosting}
+  {Boosting that encodes categories without leaking the target}{%
+  \begin{columns}[T, onlytextwidth]
+    \column{0.5\textwidth}\small
+    \textbf{In one sentence.} Gradient boosting where each category is replaced by the default
+    rate of the applicants seen \emph{before} it, and every tree asks the same question across
+    a whole level.
+    \par\vspace{2mm}\muted{Prokhorenkova et al., \emph{CatBoost: unbiased boosting with
+    categorical features}, NeurIPS 2018 (Yandex).}
+    \column{0.46\textwidth}
+    \stat{\R{catboost.auc}}{test AUC}\hfill\stat{\R{catboost.kept}}{trees kept}\hfill
+    \stat{\R{catboost.gap}}{train $-$ valid AUC, the boosters' lowest}
+  \end{columns}}
+
+\begin{script}{1:00}
+\key{CatBoost fixes two things: how categories are encoded, and how much each tree can overfit.}
+\ask{Is CatBoost also second order?}{Yes, its leaf values are Newton steps by default, as in
+XGBoost and LightGBM. What differs is the encoding of categories and the shape of the trees.}
+CatBoost comes from Yandex, published in 2018, and its name says what it cares about:
+categorical features.
+
+\cue{read the sentence} It is still gradient boosting, with the same log loss and Newton leaf
+values. Two things change. Each category, say an occupation, is replaced by a number: the
+default rate of the applicants of that category seen before the current one, in a random
+order. And every tree is symmetric: it asks the same question for every node of a level.
+
+Both changes fight overfitting. Our CatBoost reaches the same AUC as the other two libraries,
+0.791, with the smallest gap between training and validation of the three. Let us see why.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{The problem}
+\begin{frame}{Categories: too many values, too few applicants per value\tracker{1}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.52\textwidth}
+    \includegraphics[width=\linewidth]{cb_categories}
+    \par\scriptsize\muted{Training applicants. Dashed: the average default rate.}
+    \column{0.44\textwidth}
+    \begin{itemize}\small
+      \item \texttt{ORGANIZATION\_TYPE}: \R{s.cb.org_categories} values;
+        \R{s.cb.org_small} have fewer than 1,000 applicants
+      \item Default rates from \R{s.cb.org_min_rate} to \R{s.cb.org_max_rate}: the smallest
+        categories scatter most
+      \item \textbf{One-hot}: one column per value, each split sees one value against all others
+      \item \textbf{Target statistic}: one number per value, its default rate
+      \[ \hat x = \frac{\text{defaults} + a\,P}{\text{applicants} + a} \]
+    \end{itemize}
+    \scriptsize $P$: a prior (e.g.\ the average rate); $a$: its weight.
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:45}
+\key{Encoding a category by its default rate is powerful, but small categories make it noisy.}
+\ask{Why not one-hot encode everything?}{One-hot splits a single value against all the others
+and multiplies the columns; with dozens of values, each column carries little signal. CatBoost
+one-hot encodes only categories with at most two values here.}
+The problem first. \cue{point at the figure} Each dot is one value of the organisation type,
+the employer's sector: its number of applicants on a log scale, and its default rate. Big
+categories sit close to the average line. Small ones scatter widely, from a few percent to
+far above average, partly by chance.
+
+How can a tree use such a feature? One option is one-hot encoding: one column per value. With
+many values, that makes many weak columns, and each split can only isolate one value at a
+time.
+
+The other option is a target statistic: replace each value by its default rate. One numeric
+column, ordered by risk, and a single split can separate all the risky sectors from the safe
+ones. To tame small categories, the rate is smoothed toward a prior P with a weight a, as in
+the formula.
+
+This is the standard trick of Kaggle competitions. But done naively it has a serious flaw,
+and that flaw is the reason CatBoost exists.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{How it works}
+\begin{frame}{The flaw: the statistic contains the applicant's own label\tracker{2}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.5\textwidth}
+    \begin{itemize}\small
+      \item The \textbf{greedy} statistic averages over all training applicants of the category,
+        \emph{including the applicant being encoded}
+      \item Extreme case: a category with one applicant ($a = 1$, $P = 0.08$)
+        \begin{itemize}\footnotesize
+          \item if that applicant defaulted: $\hat x = (1 + 0.08)/2 = 0.54$
+          \item if that applicant repaid: $\hat x = (0 + 0.08)/2 = 0.04$
+        \end{itemize}
+      \item The encoding \emph{is} the label: a perfect split in training, meaningless for new
+        applicants
+    \end{itemize}
+    \column{0.46\textwidth}
+    \begin{keybox}
+      \textbf{Target leakage}\\[0.8mm]
+      \footnotesize In training, $\hat x_i$ depends on $y_i$.\\
+      For a new applicant it cannot.\\
+      The model learns a relation that the test set does not have.
+    \end{keybox}
+    \begin{intuition}Like grading an exam with an answer key that includes the student's own
+    answers: everyone looks brilliant until the real exam.\end{intuition}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:45}
+\key{A greedy target statistic leaks the label: trees learn a relation that new applicants do not have.}
+\ask{Doesn't the smoothing prior fix it?}{It reduces it, it does not remove it. As long as the
+applicant's own label is in the average, the encoding is shifted toward it, and the trees
+will exploit that shift.}
+The flaw is called target leakage, and an extreme case makes it obvious.
+
+Take a category with a single training applicant. The greedy statistic averages the labels of
+all training applicants in the category, and here that is just that applicant's own label.
+\cue{point at the numbers} If they defaulted, the encoding is 0.54; if they repaid, 0.04. The encoding is the
+label. A tree will happily split on it, and look perfect in training.
+
+For a new applicant in the same category, the encoding is just the old average, unrelated
+to the new applicant's own outcome. The relation the tree learned does not exist outside the
+training set.
+
+With bigger categories the effect is smaller but the same in nature: in training, every
+applicant's encoding is nudged toward their own label. So the distribution of the feature
+differs between training and new data. The paper calls it a conditional shift.
+
+The intuition: grading with an answer key that contains the students' own answers. Everybody
+looks brilliant until the real exam.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{The fix: ordered target statistics\tracker{3}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.5\textwidth}
+    \begin{keybox}
+      $\displaystyle \hat x_i = \frac{\sum_{j \prec i,\; c_j = c_i} y_j + a\,P}
+      {\#\{j \prec i : c_j = c_i\} + a}$
+    \end{keybox}
+    \footnotesize $j \prec i$: applicant $j$ comes before $i$ in a random permutation.
+    \begin{itemize}\small
+      \item Each applicant is encoded only with the applicants \textbf{before} it: never its own
+        label
+      \item New applicants: encoded with all training applicants
+      \item Combinations of categories built greedily as trees grow (up to 4 features)
+    \end{itemize}
+    \column{0.46\textwidth}
+    \footnotesize\setlength{\tabcolsep}{4pt}
+    \textbf{Toy example}, $a = 1$, $P = 0.08$\par\vspace{0.6mm}
+    \begin{tabular}{@{}clcrr@{}}
+      \toprule
+      order & category & $y$ & before & $\hat x$ \\
+      \midrule
+      1 & Laborers & 0 & 0 / 0 & 0.080 \\
+      2 & Managers & 0 & 0 / 0 & 0.080 \\
+      3 & Laborers & 1 & 0 / 1 & 0.040 \\
+      4 & Laborers & 0 & 1 / 2 & 0.360 \\
+      5 & Managers & 0 & 0 / 1 & 0.040 \\
+      6 & Laborers & 0 & 1 / 3 & 0.270 \\
+      \bottomrule
+    \end{tabular}
+    \par\vspace{0.6mm}\scriptsize before: defaults / applicants of the same category earlier in
+    the order. The defaulter (row 3) is encoded 0.040: their own label is not in it.
+  \end{columns}
+\end{frame}
+
+\begin{script}{2:00}
+\key{Encode each applicant using only the applicants before it in a random order: no leakage.}
+\ask{Aren't the first applicants of a category badly encoded?}{Yes, their statistic rests on
+few applicants and leans on the prior. The paper reduces that noise by using several
+permutations; the effect fades quickly as a category fills up.}
+CatBoost's fix is borrowed from online learning. Put the training applicants in a random
+order, and encode each one using only the applicants that come before it. Never its own
+label, never anyone after it.
+
+\cue{walk through the table} Here is a toy example with two categories. The first Laborer has
+nobody before them: the encoding is the prior, 0.08. The first Manager too. Row three is a
+Laborer who defaulted: before them there is one Laborer, who repaid, so the encoding is 0.08
+over two, 0.04. Their own default is not in it. Row four: two Laborers before, one default, so 1.08 over
+three, 0.36. And so on.
+
+Every applicant's encoding is now computed like it would be for a new applicant: from past
+data only. That removes the leakage. For truly new applicants, CatBoost uses the statistics
+of the whole training set.
+
+Two more details. CatBoost also builds combinations of categories, for example occupation
+together with organisation type, greedily as trees grow; we allowed up to four at a time.
+And categories with at most two values are simply one-hot encoded.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{The same idea for the gradients: ordered boosting\tracker{3}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.5\textwidth}
+    \begin{itemize}\small
+      \item \textbf{Prediction shift}: the residual $y_i - p_i$ of a training applicant comes
+        from trees that were fitted on $y_i$ itself; it is smaller than for a new applicant
+      \item \textbf{Ordered boosting}: compute each applicant's residual with a model trained
+        only on the applicants before it
+      \item Costly; the paper finds it helps most on small datasets
+    \end{itemize}
+    \column{0.46\textwidth}
+    \begin{inproject}We used \textbf{Plain} boosting, CatBoost's default: the classic scheme
+    of decks 2 and 3, with ordered target statistics for the categories, on our
+    \R{data.train} training applicants.\end{inproject}
+    \begin{intuition}Ordered statistics remove the leak from the inputs; ordered boosting
+    removes it from the residuals.\end{intuition}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:15}
+\key{CatBoost can remove the same leak from the residuals; on our data size we did not need to.}
+\ask{Would ordered boosting improve our model?}{Probably very little: the paper's gains are on
+small datasets, and it would multiply training time. With 215 thousand applicants and early
+stopping on separate data, Plain is the standard choice.}
+The paper pushes the same idea one step further. In ordinary boosting, the residual of a
+training applicant is computed by trees that were themselves fitted using that applicant's
+label. So training residuals are systematically smaller than they would be for new
+applicants. The paper calls this prediction shift.
+
+Ordered boosting fixes it the same way: the residual of each applicant comes from a model
+trained only on the applicants before it in the permutation. It is elegant, but costly, and
+the paper finds it pays off mostly on small datasets.
+
+\cue{point at the box} We used Plain mode, which is CatBoost's default: classic boosting, as in
+the two previous decks, but with the ordered target statistics for categories. With over 200
+thousand training applicants, and early stopping on separate validation data, that is the
+standard choice.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{Symmetric trees: one question per level\tracker{4}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.42\textwidth}
+    \begin{tikzpicture}[q/.style={draw=rule, fill=white, rounded corners=0.7mm, font=\tiny,
+        inner sep=0.8mm, line width=0.4pt}, l/.style={fill=accent!25, rounded corners=0.5mm,
+        font=\tiny, inner sep=0.6mm, minimum width=4.5mm}, e/.style={color=faint, line width=0.5pt}]
+      \node[q] (a) at (0,0) {$x_1 > t_1$?};
+      \node[q] (b1) at (-14mm,-9mm) {$x_2 > t_2$?}; \node[q] (b2) at (14mm,-9mm) {$x_2 > t_2$?};
+      \foreach \i/\x in {1/-21, 2/-7, 3/7, 4/21}
+        \node[q] (c\i) at (\x mm,-18mm) {$x_3{>}t_3$?};
+      \foreach \i/\x in {0/-24.5,1/-17.5,2/-10.5,3/-3.5,4/3.5,5/10.5,6/17.5,7/24.5}
+        \node[l] (d\i) at (\x mm,-27mm) {\i};
+      \draw[e] (a) -- (b1); \draw[e] (a) -- (b2);
+      \draw[e] (b1) -- (c1); \draw[e] (b1) -- (c2); \draw[e] (b2) -- (c3); \draw[e] (b2) -- (c4);
+      \foreach \i/\c in {0/1,1/1,2/2,3/2,4/3,5/3,6/4,7/4} \draw[e] (c\c) -- (d\i);
+    \end{tikzpicture}
+    \par\vspace{1mm}\scriptsize Leaf $= 4\,[x_1{>}t_1] + 2\,[x_2{>}t_2] + [x_3{>}t_3]$: three
+    bits, a table of 8 values. Ours: depth 6, \R{s.cb.leaves} values.
+    \column{0.54\textwidth}
+    \footnotesize\textbf{First tree of our model}: one question per level\par\vspace{0.6mm}
+    \begin{tabular}{@{}cl@{}}
+      \toprule
+      level & question \\
+      \midrule
+      \CbSplitRows
+      \bottomrule
+    \end{tabular}
+    \begin{itemize}\footnotesize
+      \item A tree is a lookup table: 6 comparisons give a 6-bit index
+      \item Few parameters per tree: a strong regulariser
+    \end{itemize}
+  \end{columns}
+\end{frame}
+
+\begin{script}{2:00}
+\key{An oblivious tree asks one question per level, so it is a lookup table indexed by six bits.}
+\ask{Isn't that too rigid?}{Each tree is weaker than a free tree of the same depth, so CatBoost
+needs more of them: 1,542 here. In exchange the trees overfit less and predict very fast.}
+The second CatBoost idea is the shape of the trees. They are called oblivious, or symmetric.
+
+\cue{point at the diagram} In XGBoost and LightGBM, each node chooses its own question. In an
+oblivious tree, every node of a level asks the same question. Here, level one asks about x1,
+and both nodes of level two ask the same question about x2, and all four nodes of level
+three about x3.
+
+So the tree is really a list of questions, one per level, and the answers form a binary
+number. With three questions, three bits, eight leaves: the leaf is just an index into a
+table. Our trees have six levels, so 64 values.
+
+\cue{point at the table} Here are the six questions of the first tree of our actual model.
+They are chosen together, level by level: each level picks the one question that most
+reduces the loss across all the nodes of that level at once.
+
+Why constrain trees like that? Two reasons. Fewer free parameters per tree, which
+regularises. And prediction is a handful of comparisons and a table lookup, very fast on
+any hardware.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{In our project}
+\begin{frame}{Settings, and what each one controls}
+  \footnotesize\renewcommand{\arraystretch}{1.1}
+  \begin{tabularx}{\textwidth}{@{}llY@{}}
+    \toprule
+    Setting & Ours & What it does \\
+    \midrule
+    \texttt{learning\_rate} & 0.05 & Larger steps than the other two; symmetric trees are weak
+      learners \\
+    \texttt{depth} & 6 & Six questions per tree, \R{s.cb.leaves} leaves \\
+    \texttt{l2\_leaf\_reg} & 3 & The $\lambda$ of $-G/(H+\lambda)$ \\
+    \texttt{boosting\_type} & Plain & Classic boosting; ordered statistics for categories \\
+    \texttt{one\_hot\_max\_size} & 2 & Categories with two values: one-hot; the others: ordered
+      statistics (\R{s.cb.n_cat} categorical features, up to \R{s.cb.max_card} values) \\
+    \texttt{max\_ctr\_complexity} & 4 & Combinations of up to four categorical features \\
+    \texttt{bootstrap\_type} & MVS, 0.8 & Minimum variance sampling: applicants drawn by size of
+      gradient \\
+    \texttt{border\_count} & 254 & Bins per numeric feature \\
+    Early stopping & 200 & On the validation log loss; no class weights \\
+    \bottomrule
+  \end{tabularx}
+  \par\vspace{1mm}\scriptsize\muted{We set learning rate, depth and L2; the rest are
+  CatBoost~1.2 defaults, read back from the trained model.}
+\end{frame}
+
+\begin{script}{1:30}
+\key{We set three parameters; CatBoost's defaults did the rest, and they are good defaults.}
+\ask{What is MVS?}{Minimum variance sampling: each tree samples applicants with probabilities
+that grow with their gradient, then reweights them, so the sample's gradient sums stay
+unbiased with less variance than uniform sampling. Close in spirit to LightGBM's GOSS.}
+We set only three parameters: a learning rate of 0.05, higher than the others because
+symmetric trees are weaker learners; depth six; and an L2 penalty of three on leaf values,
+the lambda of the Newton step.
+
+Everything else is CatBoost's defaults, which we read back from the trained model rather than
+assuming them. Plain boosting, as we discussed. Categorical features with two values are
+one-hot encoded, the others get ordered target statistics: we have \R{s.cb.n_cat} categorical
+features, \R{s.cb.n_binary} of them with at most two values, the largest with
+\R{s.cb.max_card}. Combinations of up to four categorical
+features. Minimum variance sampling of 80 percent of applicants: the sampling probability
+grows with the size of the gradient, so the informative applicants are kept more often. And
+254 borders, so up to 255 bins per numeric feature, as in the other libraries.
+
+CatBoost is known for working well with defaults, and this is consistent with that.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{Results}
+\begin{frame}{Results: the same accuracy, less overfitting}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.52\textwidth}
+    \includegraphics[width=\linewidth]{cb_gaps}
+    \par\scriptsize\muted{Every model of the blend. The scorecard: no gap at all.}
+    \column{0.44\textwidth}
+    \small
+    \begin{tabularx}{\linewidth}{@{}Yr@{}}
+      \toprule
+      AUC & \R{catboost.auc} \\
+      \quad\muted{95\% interval} & \muted{\R{catboost.auc_ci}} \\
+      Gini \,/\, KS & \R{catboost.gini} \,/\, \R{catboost.ks} \\
+      Calibration error (ECE) & \R{catboost.ece} \\
+      Hosmer--Lemeshow $p$ & \R{catboost.hl_p} \\
+      Trees kept & \R{catboost.kept} \\
+      Training & \R{catboost.minutes} min \\
+      \bottomrule
+    \end{tabularx}
+    \par\vspace{2mm}
+    \begin{inproject}Ties the other two in AUC, with the smallest train $-$ valid gap of the
+    boosters, as expected of symmetric trees.\end{inproject}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:30}
+\key{Same accuracy as the other libraries, with the least overfitting of the three; the slowest to train here.}
+\ask{Why so slow if prediction is fast?}{Training builds target statistics and their
+combinations over permutations, which costs time; prediction is just table lookups.}
+\cue{point at the table} On the test split, CatBoost reaches 0.791, tied with the two other
+libraries within the noise, and well calibrated.
+
+\cue{point at the figure} The interesting number is overfitting. This chart is the gap between
+training and validation AUC for every model of the blend. LightGBM and XGBoost fit their
+training set by 0.10 and 0.08. CatBoost by about 0.05: the smallest of the three boosting
+libraries. That is what the two ideas are designed to buy: symmetric trees restrain each
+tree, and ordered statistics stop the categories from leaking the label. Only the EBM and the
+scorecard, which are additive, overfit less.
+
+The cost is training time: 35 minutes, the longest of the three libraries on our machine, and
+1,542 trees even with a larger learning rate: symmetric trees are weaker learners. Prediction, on the other hand, is
+fast by design: a few comparisons and a lookup per tree.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{Verdict}
+\begin{frame}{Advantages and drawbacks}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.48\textwidth}
+    \begin{verdict}{Advantages}
+      \pro \textbf{Categories done right}: ordered statistics, no target leakage, automatic
+        combinations
+      \pro \textbf{Least overfitting} of the boosters (gap \R{catboost.gap})
+      \pro \textbf{Good defaults}: we set three parameters
+      \pro \textbf{Fast prediction}: a tree is six comparisons and a lookup
+      \pro \textbf{Accurate and calibrated} (\R{catboost.auc}, ECE \R{catboost.ece})
+    \end{verdict}
+    \column{0.48\textwidth}
+    \begin{verdict}{Drawbacks}
+      \con \textbf{Slowest to train} here: \R{catboost.minutes} min
+      \con \textbf{Weaker trees}: \R{catboost.kept} needed
+      \con \textbf{Encodings depend on a random order}: early applicants of a category are
+        encoded from few others
+      \con \textbf{Harder to explain}: splits on statistics of category combinations
+      \con \textbf{Opaque, step functions}, as every tree model
+    \end{verdict}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:30}
+\key{The most robust of the three boosting libraries, especially with categories; the slowest to train.}
+\ask{When would you choose CatBoost first?}{When the data has many categorical features with
+many values, or little time for tuning. Its defaults are strong and its encoding is safe.}
+The balance sheet for CatBoost.
+
+\cue{left column} It handles categories properly: ordered statistics avoid leakage, and
+combinations of categories come for free. It overfits the least of the three libraries. Its
+defaults are good: we set three parameters. Prediction is very fast. And it is as accurate and
+as well calibrated as the others.
+
+\cue{right column} The costs: it was the slowest to train on our data. Each symmetric tree is
+weaker, so it needs more of them. Its encodings depend on a random order, so the first
+applicants of a category are encoded from very few others, which adds noise. A split on a
+target statistic of a combination of categories is harder to explain to a business user than
+a split on an income. And it remains an ensemble of step functions that nobody can read.
+
+That closes the boosting family. All three are accurate and opaque. Next, the EBM asks: can
+boosting produce a model as readable as the scorecard?
+\end{script}
+
+\end{document}

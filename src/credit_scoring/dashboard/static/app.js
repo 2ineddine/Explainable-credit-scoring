@@ -27,7 +27,7 @@ const MODEL_KINDS = {
   neural_net: "multi-layer perceptron",
   tabm: "ensemble of perceptrons (ICLR 2025)",
   ebm: "explainable boosting machine",
-  blend: "mean PD of the challengers",
+  blend: "weighted log-odds of every model",
 };
 const STATUS_TEXT = { pending: "Pending", running: "Running", waiting: "Waiting", done: "Done", failed: "Failed" };
 const STATUS_ICON = { pending: "", running: "", waiting: "!", done: "✓", failed: "✕" };
@@ -313,7 +313,7 @@ function modelHint(key) {
   if (!weights) return MODEL_KINDS[key] || "";
   return Object.entries(weights)
     .sort((a, b) => b[1] - a[1])
-    .map(([name, weight]) => `${modelName(name)} ${fmtPct(weight, 0)}`)
+    .map(([name, weight]) => `${modelName(name)} ${weight > 0 ? "+" : ""}${weight.toFixed(2)}`)
     .join(" · ");
 }
 

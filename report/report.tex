@@ -1,5 +1,5 @@
-% Results note. Build: make report (pipeline step 6, then latexmk).
-% Every number in the text is \R{key}, written by step 6 from the saved models.
+% Results note. Build: make report (pipeline step 7, then latexmk).
+% Every number in the text is \R{key}, written by step 7 from the saved models.
 \documentclass[11pt,a4paper]{article}
 \usepackage[T1]{fontenc}
 \usepackage{libertine}
@@ -10,7 +10,6 @@
 \usepackage[round]{natbib}
 \usepackage[hidelinks]{hyperref}
 \usepackage{titlesec}
-\usepackage{needspace}
 
 \definecolor{muted}{HTML}{666666}
 \titleformat{\section}{\sffamily\bfseries\large}{\thesection}{0.8em}{}
@@ -31,15 +30,19 @@
 \vspace{12pt}
 
 \noindent\textbf{Summary.}
-Three gradient-boosted tree models, blended, rank the applicants of an untouched test split
-with an AUC of \R{blend.auc} (Gini \R{blend.gini}), against \R{scorecard.auc}
-(Gini \R{scorecard.gini}) for a logistic scorecard on \R{scorecard.characteristics}
-characteristics. The difference of \R{delta.scorecard} AUC is far outside sampling noise
-(paired 95\% interval \R{delta.scorecard_ci}). In lending terms, when the \R{approval.rate}
-of applicants with the lowest PD are approved, those chosen by the blend default at a rate of
-\R{approval.blend.bad_rate}, against \R{approval.scorecard.bad_rate} with the scorecard. Both
-models are well calibrated. A neural network trained as a fourth challenger reaches
-\R{neural_net.auc} and receives no weight in the blend.
+A blend of five machine-learning models and the scorecard ranks the applicants of an untouched
+test split with
+an AUC of \R{blend.auc} (Gini \R{blend.gini}), against \R{scorecard.auc} (Gini
+\R{scorecard.gini}) for a logistic scorecard on \R{scorecard.characteristics} characteristics.
+The difference of \R{delta.scorecard} AUC is far outside sampling noise (paired 95\% interval
+\R{delta.scorecard_ci}). In lending terms, when the \R{approval.rate} of applicants with the
+lowest PD are approved, those chosen by the blend default at a rate of
+\R{approval.blend.bad_rate}, against \R{approval.scorecard.bad_rate} with the scorecard. An
+Explainable Boosting Machine, a model as readable as the scorecard, closes most of the gap:
+AUC \R{ebm.auc}, and \R{approval.ebm.bad_rate} defaults among the approved. Every model is
+well calibrated, and every decision comes with its four main reasons, read off SHAP values:
+for the applicants both refuse, the EBM gives the same first reason as the blend in
+\R{agree.ebm.first} of cases.
 
 \section{Data and protocol}
 
@@ -49,9 +52,10 @@ applications, instalments, and point-of-sale and card balances. The outcome flag
 difficulties (a payment more than $X$ days late on one of the first $Y$ instalments, with $X$
 and $Y$ undisclosed), not the regulatory 90-days-past-due definition of default. Each history
 table is aggregated to one row per applicant, which gives \R{data.inputs} model inputs:
-affordability ratios, utilisation, late payments, recent demand for credit, and the three
-external credit scores. Gender and the weekday and hour of application are excluded from the
-inputs and kept for the fairness analysis.
+affordability ratios, debt still to repay, utilisation, late payments (how many, how recent,
+and whether still late today), recent demand for credit, refusals by the lender's own score,
+and the three external credit scores. Gender and the weekday and hour of application are
+excluded from the inputs and kept for the fairness analysis.
 
 Applicants are split at random, stratified on the outcome: \R{data.train} for training,
 \R{data.valid} for validation and \R{data.test} for test, with a default rate of
@@ -75,13 +79,20 @@ Scorecard & Weight-of-evidence bins: at most six per characteristic, each with a
   are removed. Scaled to 600 points at odds of 50:1, with 20 points to double the odds. \\
 LightGBM, XGBoost, CatBoost & Gradient-boosted trees, stopped after 200 trees without
   improvement of the validation log loss. No class weights, so the PDs stay calibrated. \\
-Neural network & Multi-layer perceptron (256 and 128 units, L2 penalty), stopped after four
-  epochs without improvement of the validation log loss. Rank-gauss inputs, one flag per block
-  of features missing together, one-hot categories. \\
-Blend & Weighted mean of the four challengers' PDs. The weights come from ensemble selection
-  \citep{caruana}: 20 greedy picks, with replacement, of the model that most lowers the
-  validation log loss of the mean. Result: LightGBM \R{weight.lightgbm}, XGBoost
-  \R{weight.xgboost}, CatBoost \R{weight.catboost}, neural network 0\%. \\
+TabM & Sixteen perceptrons trained as one network that shares most of their weights
+  \citep{tabm}: two layers of 256 units, dropout 0.1, AdamW. Rank-gauss inputs, one flag per
+  block of features missing together, one-hot categories. Stopped after four epochs without
+  improvement of the validation log loss. \\
+EBM & Explainable Boosting Machine \citep{ebm, interpret}: the log-odds of default is a sum
+  of one learnt curve per feature and of ten pairwise terms, boosted one feature at a time. Mean
+  of eight bagged models, each stopped on its own 15\% of the training applicants. \\
+Blend & Weighted sum of the six models' log-odds (stacking). The weights are those of a
+  logistic regression without intercept on the validation applicants, the lowest validation log
+  loss over every set of weights: scorecard \R{weight.scorecard}, LightGBM \R{weight.lightgbm},
+  XGBoost \R{weight.xgboost}, CatBoost \R{weight.catboost}, TabM \R{weight.tabm}, EBM
+  \R{weight.ebm}. Ensemble selection \citep{caruana} and an exhaustive grid of weighted means of
+  PDs, in 5\% steps, both give the scorecard no weight and fit validation less well under
+  five-fold cross-validation. \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -104,45 +115,54 @@ Model & AUC & 95\% interval & Gini & KS & Brier & ECE & Train $-$ valid & Inputs
 \end{tabular}
 \end{table}
 
-The three boosting models are interchangeable (Table~\ref{tab:results}). Their AUCs lie
-within 0.001 of one another and their intervals overlap almost entirely. Blending them adds
-\R{delta.best} AUC over the best single model chosen on validation, \R{best_single} (paired
-interval \R{delta.best_ci}). The gain is real but small next to the \R{delta.gini_points}
-Gini points that separate the blend from the scorecard.
+The three boosting models are interchangeable (Table~\ref{tab:results}): their AUCs lie within
+\R{boosting.spread} of one another and their intervals overlap almost entirely. The blend
+adds \R{delta.best} AUC over the best single model chosen on validation, \R{best_single}
+(paired interval \R{delta.best_ci}). TabM, weaker alone, and the EBM, level with CatBoost, weigh
+as much as each tree model (\R{weight.tabm} and \R{weight.ebm}, against \R{weight.boosting}): their PDs
+move less closely with the blend's (correlation \R{tabm.corr_blend} and \R{ebm.corr_blend},
+against \R{catboost.corr_blend} to \R{xgboost.corr_blend} for the trees), so they correct some
+of the trees' errors. The scorecard's weight is negative, \R{weight.scorecard}, and the five
+others sum to \R{weight.challengers}: they already carry the scorecard's information, and the
+blend takes part of it back to leave more room for what they add beyond it. A weight in the
+blend is therefore not a measure of importance.
 
 Figure~\ref{fig:decision}a turns the ranking into a lending decision. When the
 \R{approval.rate} of applicants with the lowest PD are approved, those chosen by the blend
-default at a rate of \R{approval.blend.bad_rate} and those chosen by the scorecard at
-\R{approval.scorecard.bad_rate}, \R{approval.reduction} fewer defaults for the same volume.
-Put the other way, the blend refuses \R{approval.blend.refused_defaults} of the applicants who
-go on to default, the scorecard \R{approval.scorecard.refused_defaults}. The curves meet at
-full approval, at the portfolio rate of \R{data.default_rate}.
+default at a rate of \R{approval.blend.bad_rate}, those chosen by the EBM at
+\R{approval.ebm.bad_rate} and those chosen by the scorecard at
+\R{approval.scorecard.bad_rate}: \R{approval.blend.reduction} and \R{approval.ebm.reduction}
+fewer defaults than the scorecard for the same volume. Put the other way, the blend refuses
+\R{approval.blend.refused_defaults} of the applicants who go on to default, the EBM
+\R{approval.ebm.refused_defaults} and the scorecard \R{approval.scorecard.refused_defaults}.
+The curves meet at full approval, at the portfolio rate of \R{data.default_rate}.
 
-Both models are calibrated without any post-hoc adjustment (Figure~\ref{fig:decision}b). The
-ECE is \R{scorecard.ece} for the scorecard and \R{blend.ece} for the blend, and the
-Hosmer--Lemeshow test rejects neither ($p$ = \R{scorecard.hl_p} and \R{blend.hl_p}). Two
-choices account for this: no class weights, and early stopping on the log loss, a proper
-scoring rule, rather than on the AUC.
+Every model is calibrated without any post-hoc adjustment (Figure~\ref{fig:decision}b). The
+ECE is \R{scorecard.ece} for the scorecard, \R{ebm.ece} for the EBM and \R{blend.ece} for the
+blend, and the Hosmer--Lemeshow test rejects none of the seven models (lowest $p$, TabM:
+\R{tabm.hl_p}). Two choices account for this: no class weights, and early stopping on the log
+loss, a proper scoring rule, rather than on the AUC.
 
 The boosting models fit their training applicants much better than new ones, with a
 train $-$ valid gap of \R{catboost.gap} to \R{lightgbm.gap} AUC, as expected of ensembles of
 900 to 1,600 trees. The gap does not bias the reported figures: for every model, validation
-and test AUC differ by at most 0.0021. The scorecard and the penalised network show no gap. Early
-stopping (Figure~\ref{fig:training}) kept \R{lightgbm.kept} trees for LightGBM,
-\R{xgboost.kept} for XGBoost and \R{catboost.kept} for CatBoost, and epoch \R{neural_net.kept}
-of the network.
+and test AUC differ by at most \R{max_valid_test_gap}. The EBM, additive by construction, has a
+gap of only \R{ebm.gap}, and the scorecard none. Early stopping (Figure~\ref{fig:training})
+kept \R{lightgbm.kept} trees for LightGBM, \R{xgboost.kept} for XGBoost and \R{catboost.kept}
+for CatBoost, and epoch \R{tabm.kept} of TabM.
 
 The scorecard's strongest characteristics are the three external credit scores and two
 combinations of them, followed by employment length, the number of new bureau loans in the
-past year, the ratio of credit to goods price, occupation, and card utilisation
-(Figure~\ref{fig:scorecard}b). Each enters the decision as a fixed number of points per bin.
+past year, the ratio of credit to goods price, the time since the last late instalment, and
+occupation (Figure~\ref{fig:scorecard}b). Each enters the decision as a fixed number of points
+per bin.
 
 \begin{figure}[tb]
 \centering
 \includegraphics[width=\textwidth]{generated/decision.pdf}
-\caption{Scorecard and blend on the test split. (a) Default rate among approved applicants
-  when the applicants with the lowest PD are approved first; the vertical line marks an
-  approval rate of \R{approval.rate}. (b) Mean predicted PD against observed default rate, by
+\caption{Scorecard, EBM and blend on the test split. (a) Default rate among approved
+  applicants when the applicants with the lowest PD are approved first; the vertical line marks
+  an approval rate of \R{approval.rate}. (b) Mean predicted PD against observed default rate, by
   decile of PD.}
 \label{fig:decision}
 \end{figure}
@@ -151,7 +171,8 @@ past year, the ratio of credit to goods price, occupation, and card utilisation
 \centering
 \includegraphics[width=\textwidth]{generated/learning_curves.pdf}
 \caption{Validation log loss during training. Dots mark the trees (a) or the epoch (b) kept by
-  early stopping. Panel (a) is cut at the top: the first trees start far above.}
+  early stopping. Panel (a) is cut at the top: the first trees start far above. The EBM has no
+  single curve: each of its bagged models stops on its own.}
 \label{fig:training}
 \end{figure}
 
@@ -164,52 +185,162 @@ past year, the ratio of credit to goods price, occupation, and card utilisation
 \label{fig:scorecard}
 \end{figure}
 
+\section{Reasons for each decision}
+
+A refused applicant is owed the main reasons for the refusal. For every model, SHAP values
+\citep{shap} split an applicant's log-odds of default into one contribution per feature,
+measured from the average of \R{reasons.background} training applicants, and add up to the
+log-odds. The boosting models get exact TreeSHAP \citep{treeshap}. The EBM and the scorecard
+are additive, so their own terms are their SHAP values (a pair's term is split equally between
+its two features). TabM gets integrated gradients \citep{ig} from \R{reasons.references}
+reference applicants, one per slice of its risk, which estimate the same values
+\citep{eg}. The blend's log-odds are a weighted sum of its models' log-odds, so its SHAP values
+are the same weighted sum of theirs. Contributions are then summed over the features that
+measure one fact, into \R{reasons.n} reasons (late or missed payments, debt and income, recent
+demand for credit, \dots), and converted to scorecard points. The four reasons that cost an
+applicant the most points are the reason codes of the decision, as in a US adverse-action
+notice (Table~\ref{tab:example}).
+
+The contributions add up to each model's log-odds within \R{reasons.exact_error} for the exact
+methods, and within \R{reasons.tabm_error} points on average for TabM's estimate
+(\R{reasons.blend_error} for the blend). When TabM's reference applicants are drawn again, the
+blend's first reason stays the same for \R{reasons.stability} of applicants.
+
+\begin{figure}[tb]
+\centering
+\includegraphics[width=\textwidth]{generated/reasons.pdf}
+\caption{Reasons on the test split, in scorecard points (20 points double the odds). (a) Mean
+  absolute contribution of each reason over every applicant. (b) Share of each model's refusals,
+  at an approval rate of \R{approval.rate}, whose first reason is this one.}
+\label{fig:reasons}
+\end{figure}
+
+\begin{table}[tb]
+\small
+\caption{Reason codes of applicant \R{example.id}, refused by all three models (PD: scorecard
+  \R{example.scorecard.pd}, EBM \R{example.ebm.pd}, blend \R{example.blend.pd}). In brackets,
+  the scorecard points each reason costs against the average applicant.}
+\label{tab:example}
+\begin{tabularx}{\textwidth}{@{}rXXX@{}}
+\toprule
+ & Scorecard & EBM & Blend \\
+\midrule
+\ExampleRows
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The \R{reasons.heaviest} weigh most in all three models (Figure~\ref{fig:reasons}a). They head
+\R{reasons.first.blend} of the blend's refusals, \R{reasons.first.ebm} of the EBM's and
+\R{reasons.first.scorecard} of the scorecard's, \R{reasons.card_heaviest} of whose
+\R{scorecard.characteristics} characteristics are built from them. The
+next reason, \R{reasons.second}, heads \R{reasons.second.blend} of the blend's refusals and
+\R{reasons.second.scorecard} of the scorecard's: none of the card's characteristics measures it.
+
+The two readable models mostly give the blend's reasons. The EBM also refuses
+\R{agree.ebm.both} of the applicants the blend refuses; for them, it gives the same first reason
+in \R{agree.ebm.first} of cases, and the blend's first reason is among its four in
+\R{agree.ebm.four}. The scorecard refuses \R{agree.scorecard.both} of them, with
+\R{agree.scorecard.first} and \R{agree.scorecard.four}.
+
+Age is among the four reasons for \R{sensitive.blend.age} of the blend's refusals and
+\R{sensitive.ebm.age} of the EBM's, family situation for \R{sensitive.blend.family} and
+\R{sensitive.ebm.family}; the scorecard uses neither. The US Equal Credit Opportunity Act
+prohibits marital status as a basis for credit decisions and allows age only in a statistically
+sound scoring system that does not count it against older applicants; age is also a protected
+ground under the EU Charter of Fundamental Rights (art.~21). Both would have to be justified or
+removed before either model is used, which the fairness analysis will inform. Reasons describe
+how a model uses its inputs, not what causes default.
+
 \section{Discussion}
 
-The challengers are clearly more accurate, by a margin that matters commercially. The
-scorecard has what they lack: it is a table of \R{scorecard.characteristics} characteristics
-and their points, so every decision can be recomputed by hand and every reason for a refusal
-read off the card. The blend uses \R{data.inputs} inputs and about 4,000 trees, and its
-decisions can only be explained after the fact, with attribution methods such as SHAP.
-Creditworthiness assessment of natural persons is a high-risk use under the EU AI Act
-(Annex~III), which requires human oversight and gives applicants a right to an explanation.
-Whether \R{delta.gini_points} Gini points justify the opacity is therefore a model-risk
-decision as much as a statistical one. A common middle course is to keep the scorecard for
-decisions and run the blend as a challenger that flags the cases where the two disagree.
+The machine-learning models are clearly more accurate, by a margin that matters commercially.
+The scorecard has what the blend lacks: it is a table of \R{scorecard.characteristics}
+characteristics and their points, so every decision can be recomputed by hand and every reason
+for a refusal read off the card. The blend uses \R{data.inputs} inputs, \R{boosting.trees}
+trees and a neural network: its reasons are estimated after the fact, from SHAP values that
+describe the model but are not its rules. Creditworthiness assessment of natural persons is a high-risk
+use under the EU AI Act (Annex~III), which requires human oversight and gives applicants a
+right to an explanation.
 
-The neural network adds nothing to the blend. On its own it scores \R{neural_net.auc}, below
-every tree model, and its PDs move closely with the blend's (correlation
-\R{neural_net.corr_blend}), so ensemble selection never picks it. Its PDs are also the least
-calibrated of all six models (ECE \R{neural_net.ece}; Hosmer--Lemeshow $p$~\R{neural_net.hl_p}).
-This holds for the scikit-learn perceptron used here, without dropout, embeddings for
-categories or pretraining, and is consistent with the usual finding that trees lead on
-tabular data.
+The EBM changes this trade-off. It is additive like the scorecard: each decision is a sum of one
+contribution per feature and per pair, each read off a curve, so the reasons for a refusal are
+exact, not estimated. Yet it gains \R{delta.ebm_scorecard} AUC over the scorecard (paired
+interval \R{delta.ebm_scorecard_ci}), most of the blend's \R{delta.scorecard}. What the blend
+adds over the EBM, \R{delta.blend_ebm} (interval \R{delta.blend_ebm_ci}), is real but small.
+The EBM's cost is review work: \R{data.inputs} curves and ten pairs instead of
+\R{scorecard.characteristics} short tables, each free-form, so a curve that should be monotonic
+must be checked or constrained before use. The reason codes found one such value in a first
+version of the EBM: a missing annuity scored $-$62 log-odds, a PD below one in a million. The
+nine training applicants with no annuity all repaid, and for such a group the boosting step
+$-G/H = -\sum p_i / \sum p_i(1-p_i)$ stays near $-1$ however low the PD falls, so the value
+slid at every step. An L2 penalty on each step, $-G/(H+\lambda)$ with $\lambda = 10$, stops
+it and barely moves values learnt from thousands of applicants: a missing annuity now scores
+\R{ebm.missing_annuity}, close to the model's other values (the lowest of them
+\R{ebm.lowest_other}), and the test AUC rose from 0.790 to \R{ebm.auc}. The scorecard's rule of at least 5\% of applicants per bin rules this
+out by construction; in the EBM such values must be looked for, and the curves show them. A
+common middle course is to decide with a readable model and run the blend as a challenger
+that flags the cases where the two disagree.
 
-\needspace{5\baselineskip}
-The results have four limits.
+TabM, among the strongest deep-learning models for tabular data in recent benchmarks
+\citep{tabm}, reaches
+\R{tabm.auc} alone, below every tree model, and took \R{tabm.minutes} minutes to train against
+\R{ebm.minutes} for the EBM. Its network was made smaller than the paper's (16 members instead
+of 32) to train on a four-core CPU. Its value here is in the blend, where it makes the most
+different mistakes.
+
+The results have five limits.
 \begin{itemize}
 \item \emph{No out-of-time test.} The data carry no application dates, so the split is random.
   Performance on later applicants is likely lower, which is what drift monitoring must catch.
-\item \emph{Validation was used for choices}: early stopping, blend weights, and the network's
-  penalty, set after a pilot run overfitted. Validation figures are therefore slightly
-  optimistic. The test split informed no choice.
-\item \emph{No tuning.} Each boosting model ran with one hyperparameter setting, so the figures
-  are a floor. The winning Kaggle solutions reached about 0.806 AUC with hundreds of features and
+\item \emph{Validation was used for choices}: early stopping, blend weights, and which features
+  to keep. Validation figures are therefore slightly optimistic. The test split informed no
+  choice.
+\item \emph{No tuning.} Each model ran with one hyperparameter setting, so the figures are a
+  floor. The winning Kaggle solutions reached about 0.806 AUC with hundreds of features and
   stacked models, on the competition's own test applicants, so the figures do not compare
   directly.
-\item \emph{Fairness not yet assessed.} Gender is not an input, but other inputs may proxy it.
+\item \emph{Features near saturation.} Twenty-four further history features (lateness today,
+  debt left to repay, credit types, refusals by the lender's score) moved the validation AUC of
+  a quick LightGBM by less than its variation between random seeds. The default rate of each
+  applicant's 500 nearest neighbours, a feature of the winning solution, lowered it in every
+  seed and was dropped.
+\item \emph{Fairness not yet assessed.} Gender is not an input, but other inputs may proxy it,
+  and age and family situation are among the reasons the models give.
 \end{itemize}
 
-Next come SHAP reason codes for each decision of the blend, set against the scorecard's points;
-approval and default rates by age band and gender; population-stability (PSI) monitoring against
-Kaggle's 48,744 unlabelled applicants; and a scoring API.
+Next come approval and default rates by age band and gender; population-stability (PSI)
+monitoring against Kaggle's 48,744 unlabelled applicants; and a scoring API that returns each
+decision with its reason codes.
 
-\begin{thebibliography}{9}
+\begin{thebibliography}{99}
 \setlength{\itemsep}{0pt}
 \small
 \bibitem[Caruana et al.(2004)]{caruana} R.~Caruana, A.~Niculescu-Mizil, G.~Crew and A.~Ksikes.
   Ensemble selection from libraries of models. \emph{Proceedings of the 21st International
   Conference on Machine Learning (ICML)}, 2004.
+\bibitem[Erion et al.(2021)]{eg} G.~Erion, J.~D.~Janizek, P.~Sturmfels, S.~M.~Lundberg and
+  S.-I.~Lee. Improving performance of deep learning models with axiomatic attribution priors
+  and expected gradients. \emph{Nature Machine Intelligence}, 3:620--631, 2021.
+\bibitem[Gorishniy et al.(2025)]{tabm} Y.~Gorishniy, A.~Kotelnikov and A.~Babenko. TabM:
+  advancing tabular deep learning with parameter-efficient ensembling. \emph{International
+  Conference on Learning Representations (ICLR)}, 2025.
+\bibitem[Lou et al.(2013)]{ebm} Y.~Lou, R.~Caruana, J.~Gehrke and G.~Hooker. Accurate
+  intelligible models with pairwise interactions. \emph{Proceedings of the 19th ACM SIGKDD
+  Conference on Knowledge Discovery and Data Mining (KDD)}, 2013.
+\bibitem[Lundberg and Lee(2017)]{shap} S.~M.~Lundberg and S.-I.~Lee. A unified approach to
+  interpreting model predictions. \emph{Advances in Neural Information Processing Systems
+  (NeurIPS)}, 2017.
+\bibitem[Lundberg et al.(2020)]{treeshap} S.~M.~Lundberg, G.~Erion, H.~Chen, A.~DeGrave,
+  J.~M.~Prutkin, B.~Nair, R.~Katz, J.~Himmelfarb, N.~Bansal and S.-I.~Lee. From local
+  explanations to global understanding with explainable AI for trees. \emph{Nature Machine
+  Intelligence}, 2:56--67, 2020.
+\bibitem[Nori et al.(2019)]{interpret} H.~Nori, S.~Jenkins, P.~Koch and R.~Caruana.
+  InterpretML: a unified framework for machine learning interpretability. arXiv:1909.09223,
+  2019.
+\bibitem[Sundararajan et al.(2017)]{ig} M.~Sundararajan, A.~Taly and Q.~Yan. Axiomatic
+  attribution for deep networks. \emph{Proceedings of the 34th International Conference on
+  Machine Learning (ICML)}, 2017.
 \end{thebibliography}
 
 \end{document}

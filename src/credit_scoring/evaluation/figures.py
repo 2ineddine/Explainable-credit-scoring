@@ -22,9 +22,9 @@ COLORS = {
     "xgboost": "#00b894",
     "catboost": "#f2a600",
     "blend": "#ee7fac",
-    "neural_net": "#008a17",
+    "ebm": "#008a17",  # green: it sits next to the scorecard and the blend (pink)
     "tabm": "#6a4ce2",
-    "ebm": "#ec4647",
+    "neural_net": "#ec4647",  # only ever beside TabM
 }
 NAMES = {
     "scorecard": "Scorecard",
@@ -37,8 +37,9 @@ NAMES = {
     "ebm": "EBM",
 }
 EPOCHS = ("neural_net", "tabm")  # models trained by epochs, not trees
+BOOSTING = ("lightgbm", "xgboost", "catboost")
 INK, MUTED, GRID, AXIS = "#191919", "#666666", "#e7e7e7", "#c2c2c2"
-REPAID, DEFAULTED = "#8a8a8a", INK  # outcome groups: context grey, and ink (red is the EBM)
+REPAID, DEFAULTED = "#8a8a8a", INK  # outcome groups: context grey, and ink (no model colour)
 WIDTH = 6.5  # inches: the text width of the report
 
 plt.rcParams.update(
@@ -91,20 +92,14 @@ def decision_figure(
     # a) Approval trade-off, with the values at the marked approval rate
     i = int(np.argmin(np.abs(approval_rates - mark)))
     left.axvline(mark, color=AXIS, linewidth=0.8, zorder=0)
-    highest = max(bad_rates, key=lambda name: bad_rates[name][i])
     for name, rates in bad_rates.items():
         left.plot(approval_rates, rates, color=COLORS[name], label=NAMES[name])
         left.plot(approval_rates[i], rates[i], "o", color=COLORS[name], markersize=4.5, mec="white", mew=1)
-        above = name == highest  # the higher value is labelled above its line, the other below
-        left.annotate(
-            f"{rates[i]:.2%}",
-            (approval_rates[i], rates[i]),
-            xytext=(-5, 5 if above else -5),
-            textcoords="offset points",
-            ha="right",
-            va="bottom" if above else "top",
-            fontsize=8,
-        )
+    # The values at the mark, as a small table in the empty top-left corner: the curves
+    # are too close there for a label beside each dot
+    lines = [f"At {mark:.0%} approved"]
+    lines += [f"{NAMES[name]}  {rates[i]:.2%}" for name, rates in bad_rates.items()]
+    left.text(0.03, 0.97, "\n".join(lines), transform=left.transAxes, va="top", fontsize=7.5, linespacing=1.5)
     _percent(left, "x", 0)
     _percent(left, "y")
     left.set_xlabel("Applicants approved (lowest PD first)")
@@ -231,6 +226,56 @@ def scorecard_figure(scores: np.ndarray, defaulted: np.ndarray, ks: float, iv: p
     right.set_xticks([])
     right.spines["bottom"].set_visible(False)
     _title(right, "b", "Information Value (top 10)")
+    return fig
+
+
+# ============================================================================
+# 4. Reasons: what drives each model's decisions
+# ============================================================================
+def reasons_figure(weight: pd.DataFrame, first_reason: pd.DataFrame) -> plt.Figure:
+    """a) mean absolute contribution of each reason, in points; b) share of refusals it heads.
+
+    Both: reasons x models, in the order of the rows (the strongest reason first).
+    """
+    fig, (left, right) = plt.subplots(1, 2, figsize=(WIDTH, 3.6), sharey=True, gridspec_kw={"wspace": 0.08})
+    rows = np.arange(len(weight))[::-1]  # the first reason at the top
+    models = list(weight.columns)
+    height = 0.8 / len(models)
+
+    for ax, table in ((left, weight), (right, first_reason)):
+        for i, name in enumerate(models):
+            offset = (len(models) - 1) / 2 - i  # the first model on top within each reason
+            ax.barh(
+                rows + offset * height,
+                table[name].to_numpy(),
+                height=height,
+                color=COLORS[name],
+                edgecolor="white",  # a thin gap between neighbouring bars
+                linewidth=0.5,
+                label=NAMES[name],
+            )
+        ax.grid(axis="x")
+        ax.grid(axis="y", visible=False)
+        ax.spines["left"].set_visible(False)
+
+    left.set_yticks(rows, weight.index, fontsize=7.5, color=INK)
+    left.set_xlabel("Mean absolute contribution (scorecard points)")
+    _title(left, "a", "Weight of each reason, all applicants")
+
+    # b) The values on the top reason, as a small table in the empty lower-right corner:
+    # the bars end too close together for a label beside each
+    top = first_reason.iloc[0]
+    lines = [f"First reason: {top.name.lower()}"] + [f"{NAMES[name]}  {top[name]:.0%}" for name in models]
+    right.text(0.97, 0.06, "\n".join(lines), transform=right.transAxes, ha="right", va="bottom", fontsize=7.5)
+    _percent(right, "x", 0)
+    right.set_xlim(0, first_reason.to_numpy().max() * 1.15)
+    right.set_xlabel("Share of the model's refusals")
+    _title(right, "b", "First reason given, refused applicants")
+
+    handles, labels = left.get_legend_handles_labels()
+    fig.legend(
+        handles, labels, loc="upper right", ncol=len(labels), bbox_to_anchor=(0.98, 1.04), fontsize=8.5
+    )
     return fig
 
 

@@ -1,0 +1,384 @@
+% Deck 6: TabM, an ensemble of perceptrons trained as one network (BatchEnsemble).
+\documentclass[aspectratio=169, 11pt, t]{beamer}
+\usepackage{theme}
+\deck{TabM}{tabm}
+\steps{Inputs, Perceptron, Ensemble, Sharing, Training}
+
+\begin{document}
+\handbookcover{Sixteen neural networks for the price of one}
+
+% ----------------------------------------------------------------------------
+\titleframe{Explainable credit scoring \textperiodcentered\ deck 6 of 8 \textperiodcentered\ deep learning}
+  {Sixteen neural networks for the price of one}{%
+  \begin{columns}[T, onlytextwidth]
+    \column{0.5\textwidth}\small
+    \textbf{In one sentence.} Sixteen multi-layer perceptrons that share their weight matrices
+    and differ only by small per-member scaling vectors, trained together; the PD is the mean
+    of their sixteen PDs.
+    \par\vspace{2mm}\muted{Gorishniy, Kotelnikov and Babenko, \emph{TabM: advancing tabular deep
+    learning with parameter-efficient ensembling}, ICLR 2025. Built on BatchEnsemble (Wen et
+    al., 2020).}
+    \column{0.46\textwidth}
+    \stat{\R{tabm.auc}}{test AUC}\hfill\stat{16}{members}\hfill
+    \stat{\R{weight.tabm}}{weight in the blend, the largest}
+  \end{columns}}
+
+\begin{script}{1:15}
+\key{TabM is a neural network ensemble, our one model from a different family than trees.}
+\ask{Why include a neural network at all, if trees win on tables?}{Because it makes different
+mistakes. Alone it is weaker; in the blend it carries the largest weight.}
+Every model so far is built from trees or bins. TabM is a neural network, from a paper
+published at ICLR in 2025, and among the strongest deep-learning models for tabular data in
+recent benchmarks.
+
+\cue{read the sentence} The idea: train sixteen perceptrons at once, as one network. They
+share their big weight matrices, and each member only owns a few small vectors that rescale
+the inputs and outputs of each layer. So you get an ensemble of sixteen networks for not much
+more than the cost of one. The PD is the average of the sixteen members' PDs.
+
+On its own, TabM is our weakest machine-learning model, at 0.788. But keep an eye on the third
+number: in the blend, it gets the largest weight. The reason is that a network makes
+different mistakes from trees. We will go through five steps: preparing inputs, one member,
+why an ensemble, how weights are shared, and training.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{How it works}
+\begin{frame}{Inputs a network can use\tracker{1}}
+  \includegraphics[width=\linewidth]{tabm_rankgauss}
+  \par\vspace{1mm}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.32\textwidth}
+    \textbf{\small Rank-gauss}\par\footnotesize Each number replaced by its rank, mapped onto a
+    normal curve: $x \mapsto \Phi^{-1}(\hat F(x))$. Skew and outliers vanish. \R{s.tabm.numeric}
+    inputs.
+    \column{0.32\textwidth}
+    \textbf{\small Missing values}\par\footnotesize Set to 0, the median after rank-gauss, plus a
+    flag. One flag per block of features missing together: \R{s.tabm.flags} flags.
+    \column{0.32\textwidth}
+    \textbf{\small Categories}\par\footnotesize One-hot, categories under 0.5\% pooled:
+    \R{s.tabm.onehot} columns. In total \textbf{\R{s.tabm.inputs} inputs}.
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:45}
+\key{Trees only use the order of values; a network uses the values themselves, so they must be prepared.}
+\ask{Why flags per block and not per feature?}{Values go missing in blocks: an applicant with no
+bureau history misses every bureau feature at once. One flag per block says the same thing with
+far fewer inputs.}
+Trees only care about the order of values: a split asks "above or below a threshold". A
+network multiplies values by weights, so their scale matters, and skewed amounts with extreme
+outliers would dominate the training.
+
+\cue{point at the left panel} Here is income on our training data: a long right tail.
+\cue{right panel} After rank-gauss, the same feature is a clean bell curve. The transformation
+replaces each value by its rank among the training applicants, then maps that rank onto a
+normal distribution. It is the input trick of the network that won a famous Kaggle
+competition, and it keeps the order, so no information is lost for ranking.
+
+Missing values are set to zero, which is the median after the transformation, and a flag says
+they were missing. Values go missing in blocks, for instance no bureau history means every
+bureau feature is missing, so there is one flag per block, not per feature.
+
+Categories are one-hot encoded, with rare ones pooled. In total the network sees the number of
+inputs shown, more than our 179 features because of the flags and one-hot columns.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{One member: a multi-layer perceptron\tracker{2}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.5\textwidth}
+    \begin{keybox}
+      $h_1 = \text{ReLU}(W_1 x + b_1)$\\[1mm]
+      $h_2 = \text{ReLU}(W_2 h_1 + b_2)$\\[1mm]
+      $\text{PD} = \sigma(w_3^\top h_2 + b_3)$
+    \end{keybox}
+    \begin{itemize}\small
+      \item $x$: \R{s.tabm.inputs} inputs; two hidden layers of 256 units; dropout 0.1
+      \item $\text{ReLU}(z) = \max(0, z)$: each unit is a weighted sum, bent at zero
+      \item Trained by gradient descent on the log loss: back-propagation, mini-batches of 512
+    \end{itemize}
+    \column{0.46\textwidth}
+    \begin{tikzpicture}[u/.style={circle, draw=faint, fill=white, inner sep=0pt, minimum size=2.4mm, line width=0.3pt}]
+      \foreach \i in {1,...,7} \node[u] (x\i) at (0,-\i*3.4mm) {};
+      \foreach \i in {1,...,6} \node[u, fill=accent!25] (a\i) at (17mm,-\i*3.4mm-1.7mm) {};
+      \foreach \i in {1,...,6} \node[u, fill=accent!25] (b\i) at (34mm,-\i*3.4mm-1.7mm) {};
+      \node[u, fill=accent, minimum size=3mm] (o) at (50mm,-13.6mm) {};
+      \foreach \i in {1,...,7} \foreach \j in {1,...,6} \draw[color=rule, line width=0.2pt] (x\i) -- (a\j);
+      \foreach \i in {1,...,6} \foreach \j in {1,...,6} \draw[color=rule, line width=0.2pt] (a\i) -- (b\j);
+      \foreach \i in {1,...,6} \draw[color=rule, line width=0.2pt] (b\i) -- (o);
+      \node[font=\tiny, text=muted, align=center] at (0,-29mm) {\R{s.tabm.inputs}\\inputs};
+      \node[font=\tiny, text=muted, align=center] at (17mm,-29mm) {256\\units};
+      \node[font=\tiny, text=muted, align=center] at (34mm,-29mm) {256\\units};
+      \node[font=\tiny, text=muted, align=center] at (50mm,-29mm) {logit\\$\to$ PD};
+    \end{tikzpicture}
+    \begin{intuition}Trees cut the applicants into boxes. A network bends and adds weighted sums:
+    smooth surfaces, and combinations of many inputs at once.\end{intuition}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:45}
+\key{Each member is a two-layer perceptron: weighted sums bent by ReLU, trained by back-propagation.}
+\ask{Is it a logistic regression with extra layers?}{Exactly: the last layer is a logistic
+regression, but on 256 features that the network learnt itself instead of on our inputs.}
+One member of the ensemble is a classic multi-layer perceptron.
+
+\cue{point at the formulas} The first hidden layer computes 256 weighted sums of the inputs,
+and passes each through a ReLU, which keeps positive values and sets negative ones to zero.
+The second layer does the same on those 256 values. The output is a single weighted sum, a
+logit, and the sigmoid turns it into a PD. So the last layer is a logistic regression, on
+features the network learnt by itself.
+
+It is trained by gradient descent on the same log loss as every other model: back-propagation
+computes the gradient of the loss with respect to every weight, on mini-batches of 512
+applicants, and the optimiser takes a small step. Dropout randomly silences 10 percent of the
+units during training, which stops units from relying on each other too much.
+
+The contrast with trees is the useful intuition. A tree cuts applicants into boxes with
+constant PDs. A network adds and bends weighted sums, so it produces smooth surfaces that
+combine many inputs at once. That is why its mistakes differ.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{Why an ensemble: the members disagree\tracker{3}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.55\textwidth}
+    \includegraphics[width=\linewidth]{tabm_members}
+    \par\scriptsize\muted{Eight test applicants of rising risk, our trained model. Members'
+    largest-to-smallest PD ratio: median \R{s.tabm.spread_median}, up to \R{s.tabm.spread_max}.}
+    \column{0.41\textwidth}
+    \begin{itemize}\small
+      \item Networks trained from different starting points land in different solutions
+      \item Their errors are partly independent: the mean is more accurate than any member
+    \end{itemize}
+    \begin{keybox}
+      $\operatorname{Var}(\bar p) = \rho\,\sigma^2 + \dfrac{1-\rho}{k}\,\sigma^2$\\[0.6mm]
+      \scriptsize $k$ members, each of variance $\sigma^2$, correlation $\rho$
+    \end{keybox}
+    \small The catch: $k$ separate networks cost $k$ times as much.
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:30}
+\key{Members give different PDs for the same applicant; their mean is steadier than any one of them.}
+\ask{Why do the members differ if they see the same data?}{They start from different random
+points and their shared training pushes them to different solutions. The paper shows they stay
+diverse enough for averaging to pay.}
+Why sixteen networks rather than one? \cue{point at the figure} This is our trained model. Each
+row is a test applicant, from low to high risk. The purple dots are the sixteen members' PDs;
+the black bar is their mean, which is TabM's PD. The members disagree a lot: for the median
+applicant here, the most pessimistic member gives a PD \R{s.tabm.spread_median} times that of
+the most optimistic.
+
+A network's solution depends on its random starting point and on the order of the
+mini-batches. Different solutions make partly independent errors, and averaging cancels part
+of them. \cue{point at the formula} The variance of the average has a part that does not go
+away, the correlated part, and a part that shrinks with the number of members.
+
+This is why ensembles of networks are a standard trick for accuracy. The catch is cost: sixteen
+separate networks take sixteen times as long to train and to run. TabM's contribution is to
+remove most of that cost.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{The trick: share the matrices, give each member its own scalings\tracker{4}}
+  \begin{keybox}
+    member $i$, each layer: \quad $h \;\mapsto\; s_i \odot \big(W\,(r_i \odot h)\big) + b_i$
+    \qquad\footnotesize $W$ shared; \;$r_i, s_i, b_i$ per member
+  \end{keybox}
+  \begin{center}
+  \begin{tikzpicture}[b/.style={draw=rule, rounded corners=0.7mm, font=\scriptsize, minimum height=8mm,
+      inner xsep=1.3mm, line width=0.4pt, align=center}, own/.style={b, fill=accent!18},
+      shared/.style={b, fill=paper}, a/.style={-{Stealth[length=1.6mm]}, color=faint, line width=0.6pt}]
+    \node[b] (x) {$x$};
+    \node[own, right=2.4mm of x] (r) {$\odot\, r_i$};
+    \node[shared, right=2.4mm of r, minimum width=14mm] (w) {$W_1$};
+    \node[own, right=2.4mm of w] (s) {$\odot\, s_i$\\$+\,b_i$};
+    \node[b, right=2.4mm of s] (f) {ReLU\\dropout};
+    \node[own, right=2.4mm of f] (r2) {$\odot\, r_i$};
+    \node[shared, right=2.4mm of r2, minimum width=14mm] (w2) {$W_2$};
+    \node[own, right=2.4mm of w2] (s2) {$\odot\, s_i$\\$+\,b_i$};
+    \node[b, right=2.4mm of s2] (f2) {ReLU\\dropout};
+    \node[own, right=2.4mm of f2] (o) {head$_i$};
+    \node[b, right=2.4mm of o] (m) {mean of\\16 PDs};
+    \foreach \p/\q in {x/r, r/w, w/s, s/f, f/r2, r2/w2, w2/s2, s2/f2, f2/o, o/m} \draw[a] (\p) -- (\q);
+  \end{tikzpicture}
+  \end{center}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.5\textwidth}
+    \footnotesize\setlength{\fboxsep}{0pt}\fcolorbox{rule}{paper}{\rule{0pt}{2mm}\hspace{2mm}} shared by the 16 members
+    \quad\fcolorbox{rule}{accent!18}{\rule{0pt}{2mm}\hspace{2mm}} one per member\par\vspace{1mm}
+    Parameters: \textbf{\R{s.tabm.params}} in all (\R{s.tabm.shared} shared,
+    \R{s.tabm.own} per member), against \R{s.tabm.separate} for 16 separate networks: about
+    \R{s.tabm.saving}$\times$ fewer.
+    \column{0.46\textwidth}
+    \footnotesize Members start different: the first $r_i$ are random $\pm 1$, the other
+    scalings 1, and each member has its own output head. A batch runs all 16 members as one
+    matrix product.
+  \end{columns}
+\end{frame}
+
+\begin{script}{2:15}
+\key{One big shared matrix per layer, plus tiny per-member vectors: an ensemble at almost the cost of one network.}
+\ask{If the members share W, how can they disagree?}{Multiplying the inputs and outputs of W by
+member-specific vectors gives each member its own effective matrix: W multiplied, element by
+element, by the outer product of s and r. Different starting signs and separate heads push them
+apart.}
+Here is how TabM makes sixteen networks cheap. The idea comes from BatchEnsemble, from 2020.
+
+\cue{point at the formula} In each layer, all members share one weight matrix W, the expensive
+part: hundreds by 256 numbers. Each member owns three small vectors. r rescales the layer's
+input element by element, s rescales its output, and b is the member's own bias. So member i
+effectively uses its own matrix, W with rows and columns rescaled, but stores only vectors.
+
+\cue{follow the diagram} Grey boxes are shared, purple boxes belong to each member. Two hidden
+layers, then each member's own output head, then the mean of the sixteen PDs.
+
+\cue{point at the numbers} The count on our model: the shared matrices are almost all of the
+parameters, each member adds only \R{s.tabm.own}. Sixteen separate networks would need roughly
+the factor shown more. And in computation, the sixteen members run as one batched matrix
+product.
+
+One subtlety: identical members would stay identical, so each member's first input scaling
+starts with random signs, plus or minus one, and each has its own randomly initialised head.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{Training: one network, sixteen losses\tracker{5}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.52\textwidth}
+    \includegraphics[width=\linewidth]{tabm_curve}
+    \par\scriptsize\muted{Validation log loss of the mean PD, after each epoch.}
+    \column{0.44\textwidth}
+    \begin{itemize}\small
+      \item Loss: the mean of the \textbf{16 members' own log losses}: each learns to be good
+        alone
+      \item AdamW, rate 0.002, weight decay $3\cdot10^{-4}$; \R{s.tabm.batches} batches per epoch
+      \item Stops after 4 epochs without progress: epoch \R{tabm.kept} of \R{s.tabm.epochs} kept
+      \item \R{tabm.minutes} min on a 4-core CPU (\R{s.tabm.seconds_per_epoch}\,s per epoch)
+    \end{itemize}
+    \begin{inproject}Smaller than the paper: 16 members (paper: 32), 2 layers of 256 (paper:
+    3 of 512), to fit a CPU.\end{inproject}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:45}
+\key{Each member is trained on its own log loss; the ensemble's mean decides early stopping.}
+\ask{Why not train on the loss of the mean PD?}{Then the members would cooperate and specialise
+instead of each being a good model; the average of independent good models is what reduces the
+error. The paper trains each member on its own loss.}
+Training follows the paper's recipe.
+
+The loss is the average of the sixteen members' own log losses: each member is scored as if it
+were alone. That matters: we want sixteen good, diverse models, not sixteen parts of one model.
+The optimiser is AdamW, a variant of Adam with decoupled weight decay, the standard choice
+today. One epoch is one pass over the 215 thousand training applicants, in about four hundred
+mini-batches.
+
+\cue{point at the curve} After each epoch we score the ensemble's mean PD on validation. The
+loss falls quickly in the first epochs, then slowly; the best epoch here is number
+\R{tabm.kept}, and after four epochs without progress we stopped and restored those weights.
+
+Two honest caveats. It is slow on our machine: over two hours on a four-core CPU, against 18
+to 35 minutes for the boosting libraries; a GPU would change that. And we shrank the network
+compared with the paper, sixteen members instead of 32, two layers of 256 instead of three of
+512, to make it fit.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{Results}
+\begin{frame}{Results: weaker alone, valuable in the blend}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.47\textwidth}
+    \small
+    \begin{tabularx}{\linewidth}{@{}Yr@{}}
+      \toprule
+      AUC & \R{tabm.auc} \\
+      \quad\muted{95\% interval} & \muted{\R{tabm.auc_ci}} \\
+      Gini \,/\, KS & \R{tabm.gini} \,/\, \R{tabm.ks} \\
+      Calibration error (ECE) & \R{tabm.ece} \\
+      Hosmer--Lemeshow $p$ & \R{tabm.hl_p} \\
+      Train $-$ valid AUC & \R{tabm.gap} \\
+      Correlation with the blend & \R{tabm.corr_blend} \\
+      Weight in the blend & \R{weight.tabm} \\
+      \bottomrule
+    \end{tabularx}
+    \column{0.49\textwidth}
+    \begin{itemize}\small
+      \item Below every tree model alone (\R{xgboost.auc} for XGBoost)
+      \item But its PDs follow the blend's least closely (\R{tabm.corr_blend}, trees
+        \R{catboost.corr_blend} to \R{xgboost.corr_blend}): it makes \emph{different} mistakes
+      \item So the blend gives it its largest weight, \R{weight.tabm}
+    \end{itemize}
+    \begin{intuition}In a committee, the member who thinks differently is worth more than a
+    fourth copy of the same opinion.\end{intuition}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:30}
+\key{TabM is the weakest challenger alone, and one of the most useful in the blend, because it disagrees.}
+\ask{Would a bigger TabM beat the trees?}{Possibly closer: the paper's full size and numeric
+embeddings help, and a GPU would make them affordable. On this kind of data, matching tuned
+trees is already a good result for a network.}
+\cue{point at the table} Alone, TabM reaches an AUC of 0.788, below each of the three boosting
+libraries, though within a point of them. It is calibrated, with the highest calibration
+error of our models but no rejection by Hosmer-Lemeshow.
+
+\cue{point at the bullets} Now the interesting part. Its PDs are the least correlated with the
+blend's of all the challengers: \R{tabm.corr_blend}, against \R{catboost.corr_blend} to
+\R{xgboost.corr_blend} for the trees. It ranks applicants
+in a genuinely different way. And the blend, which chooses weights to minimise the validation
+log loss, gives it its largest weight, \R{weight.tabm}, more than any tree model.
+
+That is the committee intuition: a member who thinks differently adds more than a fourth tree
+model agreeing with the other three. TabM's value in this project is not its own AUC; it is
+its disagreement. That leads directly to the blend.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{Verdict}
+\begin{frame}{Advantages and drawbacks}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.48\textwidth}
+    \begin{verdict}{Advantages}
+      \pro \textbf{A different family}: smooth functions, different errors; weight \R{weight.tabm}
+        in the blend
+      \pro \textbf{An ensemble at the cost of one}: shared matrices, about
+        \R{s.tabm.saving}$\times$ fewer parameters than 16 networks
+      \pro \textbf{State of the art} among deep tabular models (ICLR 2025)
+      \pro \textbf{Differentiable}: explained by gradients (integrated gradients, deck 8)
+      \pro \textbf{Extensible}: numeric embeddings, more members, a GPU
+    \end{verdict}
+    \column{0.48\textwidth}
+    \begin{verdict}{Drawbacks}
+      \con \textbf{Weakest challenger alone}: \R{tabm.auc}
+      \con \textbf{Slow on CPU}: \R{tabm.minutes} min, against 18 to 35 for the trees
+      \con \textbf{Needs prepared inputs}: rank-gauss, flags, one-hot
+      \con \textbf{Explanations are estimates}, not exact (\R{reasons.tabm_error} points of error)
+      \con \textbf{Sensitive to its recipe}: learning rate, epochs, seeds; shrunk to fit a CPU
+    \end{verdict}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:30}
+\key{TabM earns its place through diversity, not accuracy; it is the costliest model to train and to explain.}
+\ask{Would you put TabM in production alone?}{No. Alone, a tree model or the EBM is better,
+cheaper and easier to explain. TabM belongs in an ensemble.}
+The balance sheet for TabM.
+
+\cue{left column} It is a different family of model, with smooth functions and different
+errors, which is exactly what a blend needs. It gets an ensemble of sixteen networks at the
+cost of about one, thanks to shared matrices. It is state of the art among deep models for
+tables. It is differentiable, so it can be explained with gradient methods. And there is room
+to grow: numeric embeddings, more members, a GPU.
+
+\cue{right column} The costs. Alone, it is the weakest of the challengers. It is slow on a CPU:
+over two hours. It needs carefully prepared inputs, where trees take raw data. Its explanations
+are estimates, about a third of a scorecard point off on average, where the trees' are exact.
+And neural networks are sensitive to their training recipe: learning rate, number of epochs,
+random seeds; we also had to shrink it.
+
+Next: how the blend combines these six models, and why it gives TabM so much weight.
+\end{script}
+
+\end{document}

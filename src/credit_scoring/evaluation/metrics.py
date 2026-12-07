@@ -13,6 +13,7 @@ Calibration (is a 5% PD really 5% of defaults?)
 Uncertainty and business view
     bootstrap AUC: confidence intervals, and paired differences between models
     approval curve: default rate among the approved applicants, by approval rate
+    approved: the applicants approved at one approval rate
 """
 
 from __future__ import annotations
@@ -110,3 +111,11 @@ def approval_curve(y, pd_, approval_rates) -> np.ndarray:
     defaults_so_far = np.cumsum(np.asarray(y)[np.argsort(pd_, kind="stable")])
     n_approved = np.maximum(1, np.round(np.asarray(approval_rates) * len(defaults_so_far)).astype(int))
     return defaults_so_far[n_approved - 1] / n_approved
+
+
+def approved(pd_, approval_rate: float) -> np.ndarray:
+    """True for the applicants approved when the lowest PDs are approved first, up to the rate."""
+    order = np.argsort(np.asarray(pd_), kind="stable")  # the same order as approval_curve
+    accepted = np.zeros(len(order), dtype=bool)
+    accepted[order[: round(approval_rate * len(order))]] = True
+    return accepted

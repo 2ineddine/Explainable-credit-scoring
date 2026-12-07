@@ -104,8 +104,19 @@ ebm:
   interactions: 10           # pairwise terms (default: 3 per feature, far too slow here)
   outer_bags: 8              # bagged models averaged (default 14)
   n_jobs: -2                 # every core but one
+  # L2 penalty on each boosting step, which becomes G / (H + reg_lambda) (default 0). A value
+  # learnt from thousands of applicants barely moves; one learnt from a handful is held back.
+  # Without it, the 9 training applicants with no annuity, none of whom defaulted, drove the
+  # missing-annuity value to -62 log-odds (a PD below one in a million).
+  reg_lambda: 10
 
-# Weighted mean PD of these models, the weights chosen on validation (Caruana's ensemble
-# selection): a model that does not help gets no weight. Probabilities, not ranks, are
-# averaged so the blend stays calibrated.
-blend: [lightgbm, xgboost, catboost, tabm, ebm]
+# The blend: a weighted sum of these models' log-odds, the weights fitted by a logistic
+# regression on validation (stacking). Fitting the log loss keeps the blended PD calibrated.
+# A weight can be negative: the scorecard's is, as the others already carry its information.
+blend: [scorecard, lightgbm, xgboost, catboost, tabm, ebm]
+
+# ---------------------------------------------------------------------------
+# Steps 6-7: explanations and report
+# ---------------------------------------------------------------------------
+approval_rate: 0.80          # the lending decision explained and discussed: the 80% of
+                             # applicants with the lowest PD are approved

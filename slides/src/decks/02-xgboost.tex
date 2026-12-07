@@ -1,0 +1,509 @@
+% Deck 2: gradient boosting from first principles, and XGBoost's second-order version.
+\documentclass[aspectratio=169, 11pt, t]{beamer}
+\usepackage{theme}
+\deck{XGBoost}{xgboost}
+\steps{Tree, Boosting, Gradients, Newton, Splits}
+
+\begin{document}
+\handbookcover{Gradient boosting with second-order precision}
+
+% ----------------------------------------------------------------------------
+\titleframe{Explainable credit scoring \textperiodcentered\ deck 2 of 8 \textperiodcentered\ gradient boosting}
+  {Gradient boosting with second-order precision}{%
+  \begin{columns}[T, onlytextwidth]
+    \column{0.5\textwidth}\small
+    \textbf{In one sentence.} Add hundreds of small decision trees, each one correcting the
+    errors of all the trees before it, with leaf values set by a Newton step on the log loss.
+    \par\vspace{2mm}\muted{Chen and Guestrin, \emph{XGBoost: a scalable tree boosting system},
+    KDD 2016. This deck also lays the foundations for LightGBM and CatBoost.}
+    \column{0.46\textwidth}
+    \stat{\R{xgboost.auc}}{test AUC, best single model}\hfill\stat{\R{xgboost.kept}}{trees kept}\hfill
+    \stat{\R{xgboost.minutes}\,min}{to train, 4 cores}
+  \end{columns}}
+
+\begin{script}{1:15}
+\key{XGBoost is our best single model, and the reference implementation of gradient boosting.}
+\ask{Why does this deck come before LightGBM?}{XGBoost's paper writes the second-order maths
+that all three libraries now share. Once it is clear, LightGBM and CatBoost are variations.}
+XGBoost is our best single model: a test AUC of 0.793, from 921 small trees.
+
+\cue{read the sentence} The idea in one sentence: add hundreds of small decision trees, where
+each new tree corrects the errors left by all the trees before it. What XGBoost added to the
+older gradient boosting is precision in that correction: it uses both the slope and the
+curvature of the loss, a Newton step, plus explicit regularisation, and it is engineered to
+scale.
+
+This deck builds the whole thing from first principles, because the next two decks reuse it.
+Five steps: one decision tree, the boosting idea, gradients, the Newton step that sets the
+leaf values, and how splits are chosen. If these five slides are clear, LightGBM and CatBoost
+will be quick.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{Building block}
+\begin{frame}{A decision tree, grown on our data\tracker{1}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.62\textwidth}
+    \begin{tikzpicture}[split/.style={draw=rule, fill=white, rounded corners=0.8mm, font=\scriptsize,
+        align=center, inner sep=1.2mm, line width=0.4pt},
+        leaf/.style={fill=accent!12, rounded corners=0.8mm, font=\scriptsize, align=center,
+        inner sep=1.2mm, text width=17mm},
+        edge/.style={line width=0.5pt, color=faint}, lab/.style={font=\tiny, text=muted, fill=white, inner sep=0.5pt},
+        level distance=13mm]
+      \node[split] (r) at (0,0) {\texttt{\R{s.xgb.tree.root.feature}} $\leq$ \R{s.xgb.tree.root.threshold}?};
+      \node[split] (l) at (-20mm,-13mm) {\texttt{\R{s.xgb.tree.left.feature}}\\ $\leq$ \R{s.xgb.tree.left.threshold}?};
+      \node[split] (rr) at (20mm,-13mm) {\texttt{\R{s.xgb.tree.right.feature}}\\ $\leq$ \R{s.xgb.tree.right.threshold}?};
+      \node[leaf] (a) at (-31mm,-30mm) {\textbf{\R{s.xgb.tree.leftleft.rate}}\\ \R{s.xgb.tree.leftleft.n}};
+      \node[leaf] (b) at (-10.5mm,-30mm) {\textbf{\R{s.xgb.tree.leftright.rate}}\\ \R{s.xgb.tree.leftright.n}};
+      \node[leaf] (c) at (10.5mm,-30mm) {\textbf{\R{s.xgb.tree.rightleft.rate}}\\ \R{s.xgb.tree.rightleft.n}};
+      \node[leaf] (d) at (31mm,-30mm) {\textbf{\R{s.xgb.tree.rightright.rate}}\\ \R{s.xgb.tree.rightright.n}};
+      \foreach \p/\c/\t in {r/l/yes, r/rr/no, l/a/yes, l/b/no, rr/c/yes, rr/d/no}
+        \draw[edge] (\p) -- node[lab] {\t} (\c);
+    \end{tikzpicture}
+    \par\vspace{1mm}\scriptsize\muted{Depth 2, scikit-learn CART on the \R{data.train} training
+    applicants. Leaves: default rate and applicants.}
+    \column{0.34\textwidth}
+    \begin{itemize}\small
+      \item Each split asks one yes/no question about one feature
+      \item Chosen to make the two sides as different as possible in default rate
+      \item The prediction is the leaf's value: a step function in every feature
+      \item Alone, a tree is \textbf{weak} (few leaves) or \textbf{unstable} (many leaves)
+    \end{itemize}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:45}
+\key{A tree is a set of yes/no questions; alone it is either too coarse or too unstable.}
+\ask{How are missing values routed?}{Each split learns a direction for them, whichever side
+gives the better split. XGBoost does the same, as we will see.}
+Everything in the next three decks is made of decision trees, so here is one, grown on our
+own training data, with only two levels.
+
+\cue{follow the root} The root asks one yes/no question about one feature: here, the mean
+external credit score. The algorithm tried every feature and every threshold, and kept the
+question that separates defaulters from repayers best. Each side then asks its own question.
+\cue{point at the leaves} The four leaves end up with very different default rates, from a
+couple of percent to over 20.
+
+So a tree is a step function: it cuts the space of applicants into boxes, and predicts a
+constant in each box. It captures interactions naturally, since the question on the right
+depends on the answer at the root. And it needs no scaling of the inputs: only the order of
+values matters.
+
+But a single tree has a dilemma. Shallow, like this one, it is weak: four boxes cannot rank
+300 thousand applicants finely. Deep, it memorises the training data and becomes unstable.
+Boosting solves that dilemma.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{How it works}
+\begin{frame}{Boosting: many small corrections\tracker{2}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.55\textwidth}
+    \includegraphics[width=\linewidth]{xgb_boosting}
+    \par\scriptsize\muted{Our data, one feature, trees of depth 2, learning rate 0.3.}
+    \column{0.41\textwidth}
+    \begin{keybox}
+      $F_M(x) = F_0 + \eta \sum_{m=1}^{M} f_m(x)$\\[0.6mm]
+      \footnotesize $f_m$: a small tree \quad $\eta$: learning rate
+    \end{keybox}
+    \begin{itemize}\small
+      \item $F$ is in log-odds; PD $= \sigma(F)$
+      \item Tree $m$ is fitted to what trees $1..m{-}1$ still get wrong
+      \item $\eta < 1$: each tree takes only a fraction of its correction
+    \end{itemize}
+    \begin{intuition}Like golf: the first stroke goes far; each next one corrects what is
+    left.\end{intuition}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:45}
+\key{Boosting adds trees one at a time, each correcting the remaining error, with small steps.}
+\ask{Why not one deep tree?}{A deep tree fits noise in one go. A sum of small trees, each
+damped by the learning rate, approaches the signal gradually, and early stopping halts it
+before it starts fitting the noise.}
+Boosting replaces one big tree by a sum of many small ones.
+
+\cue{point at the figure} This is real: one feature, the mean external score, and the grey
+dots are the observed default rates. We fit boosted trees of depth two. After one tree, the
+pale line, the model is a crude step. After three, it bends. After ten, it follows the dots.
+After a hundred, the darkest line, it fits the curve closely.
+
+\cue{point at the formula} Formally, the model F is a sum: a starting value, plus eta times
+the output of each tree. F lives in log-odds, and the PD is the sigmoid of F. Each new tree
+is fitted to what the current sum still gets wrong. And eta, the learning rate, means each
+tree only takes a fraction of its correction; in our XGBoost, 3 percent.
+
+The intuition is golf. The first stroke covers most of the distance; each following stroke
+corrects what is left. Small careful strokes land closer than one big swing, and that is
+exactly why a low learning rate with many trees generalises better.
+
+The question is: what exactly does "what is left" mean for a probability?
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{"What is left" is the gradient of the log loss\tracker{3}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.5\textwidth}
+    \begin{keybox}
+      $\ell(y, F) = -\big[y\ln p + (1-y)\ln(1-p)\big],\quad p = \sigma(F)$\\[1.2mm]
+      $g_i = \dfrac{\partial \ell}{\partial F} = p_i - y_i \qquad
+      h_i = \dfrac{\partial^2 \ell}{\partial F^2} = p_i(1-p_i)$
+    \end{keybox}
+    \begin{itemize}\small
+      \item $-g_i = y_i - p_i$: the \textbf{residual} of applicant $i$
+      \item A defaulter at PD \R{s.xgb.p0}: $g = \R{s.xgb.g_bad}$; a repayer: $g = \R{s.xgb.g_good}$
+      \item $h_i$: how curved the loss is; largest at $p = 0.5$
+    \end{itemize}
+    \column{0.46\textwidth}
+    \begin{algo}[Gradient boosting, log loss]
+      $F_0 \leftarrow$ log-odds of the base rate\par
+      \textbf{for} $m = 1, 2, \dots$\par
+      \hspace{3mm}$p_i \leftarrow \sigma(F_{m-1}(x_i))$; \ $g_i, h_i$ as left\par
+      \hspace{3mm}grow tree $f_m$ on $(g, h)$\par
+      \hspace{3mm}$F_m \leftarrow F_{m-1} + \eta\, f_m$\par
+      \hspace{3mm}\textbf{stop} when the validation log loss has not\par
+      \hspace{3mm}improved for 200 trees; keep the best $m$
+    \end{algo}
+    \begin{intuition}Gradient descent, but each step is a tree: a step in the space of
+    functions.\end{intuition}
+  \end{columns}
+\end{frame}
+
+\begin{script}{2:00}
+\key{Each tree is fitted to the gradients of the log loss: the residuals y minus p.}
+\ask{Why log loss and not squared error?}{Log loss is the likelihood of a Bernoulli outcome:
+minimising it gives calibrated probabilities. Squared error on probabilities is bounded and
+treats a 99\% miss far too gently.}
+Here is the precise meaning of "what is left".
+
+\cue{point at the formula} We minimise the log loss, the same one logistic regression
+minimises. Take its derivative with respect to F, the log-odds: it is simply p minus y. So
+minus the gradient, y minus p, is the residual: for a defaulter, how far the PD is below one;
+for a repayer, how far above zero. At the average PD of 8 percent, a defaulter has a gradient
+of minus 0.92 and a repayer plus 0.08: the defaulters pull hard.
+
+The second derivative, the hessian, is p times one minus p. It measures the curvature of the
+loss, and it will matter on the next slide.
+
+\cue{point at the algorithm} The algorithm is gradient descent, except that each step is a
+tree. Start from the base rate. At each round, compute every applicant's gradient and hessian
+under the current model, grow a tree on them, add a fraction eta of it. Stop when the
+validation log loss has not improved for 200 trees, and keep the best number of trees.
+That is gradient boosting, as Friedman wrote it in 2001.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{XGBoost's step: a regularised Newton step per leaf\tracker{4}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.53\textwidth}
+    \begin{keybox}
+      {\scriptsize\muted{Loss of a tree with leaf values $w_j$, to second order}}\\[0.5mm]
+      $\displaystyle \mathcal{L} \approx \sum\nolimits_{j} \Big[G_j w_j + \tfrac12 (H_j + \lambda)\, w_j^2\Big]
+      + \gamma T$\\[1mm]
+      $\displaystyle w_j^* = -\frac{G_j}{H_j + \lambda} \qquad
+      \mathcal{L}^* = -\frac12 \sum\nolimits_j \frac{G_j^2}{H_j+\lambda} + \gamma T$
+    \end{keybox}
+    \footnotesize $G_j, H_j$: sums of $g_i, h_i$ over leaf $j$; $T$: leaves; $\gamma$: cost per
+    leaf; $\lambda$: L2 penalty, pulling thin leaves toward zero.
+    \begin{intuition}The slope says which way, the curvature how far.\end{intuition}
+    \column{0.43\textwidth}
+    \begin{tikzpicture}
+      \begin{axis}[width=62mm, height=46mm, xmin=-0.4, xmax=2.6, ymin=0.45, ymax=0.65,
+          axis lines=left, axis line style={color=faint}, tick style={draw=none},
+          tick label style={font=\scriptsize, color=muted}, label style={font=\scriptsize, color=muted},
+          xlabel={leaf value $w$ (log-odds)}, ylabel={log loss per applicant},
+          grid=major, grid style={color=rule, line width=0.3pt}, legend style={draw=none,
+          font=\tiny, at={(0.5,0.98)}, anchor=north, fill=white}]
+        \addplot[domain=-0.4:2.6, samples=80, line width=1.4pt, color=ink]
+          {-(0.2*ln(1/(1+exp(2.433-x))) + 0.8*ln(1-1/(1+exp(2.433-x))))};
+        \addlegendentry{exact loss}
+        \addplot[domain=-0.4:2.6, samples=40, line width=1.2pt, color=accent, dashed]
+          {0.5707 - 0.1193*x + 0.5*0.0742*x^2};
+        \addlegendentry{second-order approximation}
+        \addplot[only marks, mark=*, mark size=2pt, color=ink] coordinates {(1.047, 0.5004)};
+        \addplot[only marks, mark=*, mark size=2pt, color=accent] coordinates {(1.608, 0.4748)};
+      \end{axis}
+    \end{tikzpicture}
+    \par\scriptsize\muted{A leaf where 20\% default, every applicant starting at PD 8.1\%.
+    Dots: the exact best value (1.05) and Newton's (1.61).}
+  \end{columns}
+\end{frame}
+
+\begin{script}{2:15}
+\key{The best leaf value is minus G over H plus lambda: a Newton step, shrunk for thin leaves.}
+\ask{Newton overshoots in the figure: is that a problem?}{Not in practice: the learning rate
+takes only 3\% of each step, and the next trees correct the rest. The curvature matters
+because it sets the right step size for each leaf relative to the others.}
+This is XGBoost's main contribution.
+
+Classic gradient boosting, as Friedman wrote it, grows each tree on the gradients by least
+squares, then sets its leaf values, for the log loss already by one Newton step. XGBoost puts a
+second-order Taylor expansion, with the regularisation, inside the objective, and uses it for
+both the leaf values and the choice of the splits. \cue{point at the formula} In each leaf j,
+sum the gradients of its applicants, G, and their hessians, H: the loss becomes a parabola in
+the leaf value, plus a penalty lambda on squared values and a cost gamma per leaf.
+
+Its minimum is w-star equals minus G over H plus lambda: a Newton step, where the gradient says
+which way and the curvature how far. In a thin leaf, H is small and lambda pulls the value
+toward zero.
+
+\cue{point at the plot} One leaf, with illustrative numbers: 20 percent of its applicants
+default, all starting at the average PD. Black is the exact loss, dashed its quadratic
+approximation. Newton's step, the coloured dot, lands past the true optimum, the black dot;
+with a learning rate of 3 percent, the next trees correct it.
+
+Plugging w-star back gives the loss of the best tree with that structure: that is what scores
+the splits.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{Choosing a split: the gain, worked out on our data\tracker{5}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.47\textwidth}
+    \begin{keybox}
+      $\displaystyle \text{Gain} = \frac12\Big[\frac{G_L^2}{H_L+\lambda} + \frac{G_R^2}{H_R+\lambda}
+      - \frac{(G_L+G_R)^2}{H_L+H_R+\lambda}\Big] - \gamma$
+    \end{keybox}
+    \begin{itemize}\small
+      \item \textbf{Histograms}: each feature cut once into at most 256 bins; a node sums $g$
+        and $h$ per bin, then scans the bins
+      \item \textbf{Missing values}: tried on both sides; the better side becomes the default
+        direction
+      \item Categories: sorted by $G/H$, split into two groups
+    \end{itemize}
+    \column{0.49\textwidth}
+    \footnotesize
+    First split of \texttt{EXT\_SOURCE\_MEAN}, all applicants at PD \R{s.xgb.p0} ($\lambda = 1$):\par
+    \vspace{1mm}
+    \begin{tabular}{@{}lrr@{}}
+      \toprule
+      & $\leq$ \R{s.xgb.split} & $>$ \R{s.xgb.split} \\
+      \midrule
+      applicants & \R{s.xgb.nL} & \R{s.xgb.nR} \\
+      $G = \sum g_i$ & \R{s.xgb.GL} & \R{s.xgb.GR} \\
+      $H = \sum h_i$ & \R{s.xgb.HL} & \R{s.xgb.HR} \\
+      $w^* = -G/(H+\lambda)$ & \R{s.xgb.wL} & \R{s.xgb.wR} \\
+      PD after a full step & \R{s.xgb.pdL} & \R{s.xgb.pdR} \\
+      \bottomrule
+    \end{tabular}
+    \par\vspace{1mm}
+    Gain \R{s.xgb.gain}; missing values go \R{s.xgb.split_missing}. At the root the
+    gradients sum to zero: $G_L = -G_R$.
+  \end{columns}
+\end{frame}
+
+\begin{script}{2:00}
+\key{A split is worth the loss it removes; XGBoost computes it from G and H sums alone.}
+\ask{Isn't scanning every threshold of 179 features slow?}{It would be with sorted values.
+With histograms, each node makes one pass over its applicants to fill 256 bins per feature,
+then scans 256 numbers, not 200 thousand.}
+How does a tree choose its questions? With that best-loss formula. Split a node into left and
+right; the gain is the loss of the parent minus the losses of the two children. \cue{point at
+the formula} It only needs the sums of gradients and hessians on each side.
+
+\cue{point at the table} Here is the very first split, computed on our training data. Every
+applicant starts at the average PD of 8.1 percent. Split the mean external score at the
+threshold shown. On the left, low scores: the gradients sum to a large negative number,
+because defaulters are over-represented. The leaf value is positive: raise the log-odds. On
+the right, the opposite. If the tree took a full step, the left PD would jump well above
+average and the right one fall below. Notice that at the root the two G's cancel exactly:
+the average PD is the right starting point.
+
+Three practical points. XGBoost cuts each feature into at most 256 bins once, so evaluating a
+node is a scan over bins. Missing values are sent to both sides in turn, and the better side
+becomes the learned default direction. Categories are sorted by G over H and split into two
+groups.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{In our project}
+\begin{frame}{Settings, and what each one controls}
+  \footnotesize\renewcommand{\arraystretch}{1.18}
+  \begin{tabularx}{\textwidth}{@{}llY@{}}
+    \toprule
+    Setting & Ours & What it does \\
+    \midrule
+    \texttt{learning\_rate} & 0.03 & Each tree takes 3\% of its Newton step: many small corrections \\
+    \texttt{max\_depth}, depth-wise & 6 & Up to 64 leaves, interactions of up to six features; every
+      level grown fully before the next \\
+    \texttt{min\_child\_weight} & 30 & A leaf needs $H \geq 30$: about \R{s.xgb.mcw_applicants}
+      applicants at PD 8.1\%, more for safer ones \\
+    \texttt{subsample} & 0.8 & Each tree sees a random 80\% of applicants \\
+    \texttt{colsample\_bytree} & 0.5 & Each tree sees a random half of the features \\
+    \texttt{reg\_lambda} & 1 & The $\lambda$ of $-G/(H+\lambda)$ \\
+    \texttt{tree\_method} & hist & At most 256 bins per feature \\
+    \texttt{max\_cat\_to\_onehot} & 1 & Categories always split into two groups, never one-hot \\
+    Early stopping & 200 & On the validation log loss; no class weights \\
+    \bottomrule
+  \end{tabularx}
+  \par\vspace{1mm}\scriptsize\muted{One setting, from the top Kaggle solutions on this data;
+  not tuned. Every other parameter: XGBoost~3.2 defaults.}
+\end{frame}
+
+\begin{script}{1:45}
+\key{Every setting either slows learning down or makes each tree see less: all are regularisation.}
+\ask{Were these tuned?}{No. They come from the top Kaggle solutions on this data, and we ran
+one setting. Tuning would likely add a little; our figures are a floor.}
+Here are our settings, each with what it does.
+
+\cue{top row} The learning rate of 0.03 means each tree contributes 3 percent of its Newton
+step, so we need hundreds of trees, and that is fine. Depth six, grown level by level,
+allows up to 64 leaves per tree and interactions of up to six features.
+
+Min child weight is worth a second look, because its unit is unusual: it is a minimum sum of
+hessians, not a number of applicants. At the average PD, each applicant contributes 0.074,
+so 30 means about 400 applicants per leaf, and more for safe applicants, whose hessian is
+smaller. It stops leaves that are too thin to trust.
+
+Subsample and column sample add randomness: each tree sees 80 percent of the applicants and
+half of the features. That decorrelates the trees, a bit like a random forest. Lambda is the
+penalty from the formula. Hist is the histogram method. And categories are always split into
+groups rather than one-hot encoded.
+
+None of this was tuned: it is the configuration of the top Kaggle solutions.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{Results}
+\begin{frame}{Training and results}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.52\textwidth}
+    \includegraphics[width=\linewidth]{xgboost_curve}
+    \par\scriptsize\muted{Validation log loss every 10 trees. Training ran \R{s.xgb.trained}
+    trees, \R{s.xgb.seconds_per_tree}\,s each, and kept the best \R{xgboost.kept}.}
+    \column{0.44\textwidth}
+    \small
+    \begin{tabularx}{\linewidth}{@{}Yr@{}}
+      \toprule
+      AUC & \R{xgboost.auc} \\
+      \quad\muted{95\% interval} & \muted{\R{xgboost.auc_ci}} \\
+      Gini \,/\, KS & \R{xgboost.gini} \,/\, \R{xgboost.ks} \\
+      Calibration error (ECE) & \R{xgboost.ece} \\
+      Hosmer--Lemeshow $p$ & \R{xgboost.hl_p} \\
+      Train $-$ valid AUC & \R{xgboost.gap} \\
+      \bottomrule
+    \end{tabularx}
+    \par\vspace{2mm}
+    \begin{inproject}The best single model, chosen on validation, by a hair: the three
+    boosting libraries lie within \R{boosting.spread} AUC.\end{inproject}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:45}
+\key{Best single model, calibrated, but it fits its training data far better than new data.}
+\ask{Does the train-valid gap mean the test AUC is inflated?}{No: the test split was never
+seen. Validation and test AUC differ by at most a quarter of a point for every model.}
+\cue{point at the curve} This is the validation log loss as trees are added, one point every
+ten trees. It falls quickly, flattens, and reaches its minimum at 921 trees. Training then
+continued for the 200-tree patience window, the grey band, found no improvement, and kept the
+best model.
+
+\cue{point at the table} On the test split: an AUC of 0.793, the best single model, and a
+Gini of 0.59. Calibration is good: no post-hoc correction, and the Hosmer-Lemeshow test does
+not reject it. That comes from the two rules we saw: no class weights, and stopping on log
+loss.
+
+One number deserves attention: the gap between training and validation AUC is about 0.08.
+The model fits the applicants it has seen far better than new ones. That is normal for an
+ensemble of 900 trees of depth six, and early stopping is precisely what prevents it from
+hurting the new applicants. But it shows that the training data alone can never tell you how
+good the model is.
+
+And "best" by a hair: the three boosting libraries are within a quarter of a point.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{What the trees use}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.55\textwidth}
+    \includegraphics[width=\linewidth]{xgb_importance}
+    \par\scriptsize\muted{Caution: gain is global and favours features with many thresholds.
+    Per-applicant reasons come from SHAP values (deck 8).}
+    \column{0.41\textwidth}
+    \begin{itemize}\small
+      \item \textbf{Total gain}: the loss reduction of every split on the feature, over all
+        \R{xgboost.kept} trees
+      \item Leaders as on the card: external scores, credit to goods, employment, card use,
+        last late payment
+      \item New: the min and max of the external scores, dropped by the card as correlated;
+        annuity to credit, too weak alone for the card
+      \item Top 10: \R{s.xgb.top10} of the gain; the rest is spread over 169 inputs
+    \end{itemize}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:15}
+\key{Same leaders as the scorecard, plus many inputs the scorecard leaves out.}
+\ask{Can we trust this ranking?}{As a global summary, roughly. It is biased toward continuous
+features with many thresholds, and it says nothing about direction. That is why the reasons
+use SHAP values.}
+Which inputs do the 921 trees rely on? \cue{point at the bars} This is the share of total
+gain: every time a split uses a feature, the loss reduction it brings is credited to that
+feature, summed over all trees.
+
+The leaders are the scorecard's leaders: the external scores, the credit to goods price
+ratio, employment, card use, the time since the last late payment. Two differences stand out.
+The trees use the minimum and the maximum of the external scores next to their mean, which
+the card had to drop as correlated: trees do not mind correlated inputs, and can combine
+them. And the annuity to credit ratio, which says how fast the loan is repaid, ranks high
+here, though alone it was too weak to make the card's cut: its value shows in combination
+with others. Beyond the top ten, the gain is spread over the other 169 inputs, each
+contributing a little: breadth that a card of 18 characteristics cannot have.
+
+A caution: gain importance is a global and rather crude measure. It favours continuous
+features, which offer many thresholds, and it does not say in which direction a feature
+pushes. For individual decisions we use SHAP values instead, which split each applicant's
+prediction exactly, and that is deck 8.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{Verdict}
+\begin{frame}{Advantages and drawbacks}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.48\textwidth}
+    \begin{verdict}{Advantages}
+      \pro \textbf{Accurate}: our best single model; the standard of tabular competitions
+      \pro \textbf{Principled steps}: Newton leaf values, explicit L2, $\gamma$ and
+        \texttt{min\_child\_weight}
+      \pro \textbf{No preparation}: missing values get a learned direction, no scaling,
+        native categories
+      \pro \textbf{Calibrated} when early-stopped on log loss (ECE \R{xgboost.ece})
+      \pro \textbf{Mature and exact to explain}: TreeSHAP built in
+    \end{verdict}
+    \column{0.48\textwidth}
+    \begin{verdict}{Drawbacks}
+      \con \textbf{Opaque}: \R{xgboost.kept} trees of up to 64 leaves; reasons only after the fact
+      \con \textbf{Overfits its training data} (gap \R{xgboost.gap}): needs held-out data to stop
+      \con \textbf{Many settings}; ours are untuned
+      \con \textbf{Slowest per tree here}: \R{s.xgb.seconds_per_tree}\,s, against
+        \R{s.lightgbm.per_tree}\,s for LightGBM
+      \con \textbf{Step functions}: flat outside the training range, no smooth or monotonic
+        shape unless constrained
+    \end{verdict}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:30}
+\key{Top accuracy with no data preparation, paid for in opacity and dependence on validation data.}
+\ask{Could we make it monotonic in the external scores?}{Yes, XGBoost supports monotone
+constraints per feature. We did not use them; they usually cost a little accuracy and buy
+defensibility.}
+The balance sheet for XGBoost.
+
+\cue{left column} It is accurate: our best single model, and the workhorse of tabular
+competitions for a decade. Its steps are principled, Newton leaf values with explicit
+regularisation. It needs no preparation: missing values, scaling, categories are all handled.
+Early-stopped on log loss, its PDs are calibrated. And it can be explained exactly, because
+TreeSHAP is built into the library.
+
+\cue{right column} The costs. It is opaque: 921 trees with up to 64 leaves each; nobody reads
+that, so reasons can only be computed after the fact. It overfits its own training data and
+depends on held-out data to stop. It has many settings, and ours are untuned. It is the
+slowest per tree of the three libraries here, almost twice LightGBM's time. And trees are step
+functions: flat outside the training range, and not monotonic unless you constrain them.
+
+LightGBM, next, keeps the same mathematics and attacks the speed.
+\end{script}
+
+\end{document}

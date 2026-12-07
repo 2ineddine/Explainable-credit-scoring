@@ -47,19 +47,19 @@ class Booster:
             if not pd.api.types.is_numeric_dtype(X[col])
         }
         report = on_iteration or _ignore
-        self._fit(self._prepare(X), np.asarray(y), self._prepare(X_valid), np.asarray(y_valid), report)
+        self._fit(self.prepare(X), np.asarray(y), self.prepare(X_valid), np.asarray(y_valid), report)
         return self
 
     def predict_proba(self, X: pd.DataFrame) -> np.ndarray:
         """Probability of default."""
-        return self.model_.predict_proba(self._prepare(X))[:, 1]
+        return self.model_.predict_proba(self.prepare(X))[:, 1]
 
     def importance(self) -> pd.Series:
         """Share of the total importance of each feature, strongest first."""
         importance = self._importance().reindex(self.features_).fillna(0)
         return (importance / importance.sum()).sort_values(ascending=False)
 
-    def _prepare(self, X: pd.DataFrame) -> pd.DataFrame:
+    def prepare(self, X: pd.DataFrame) -> pd.DataFrame:
         """Text columns -> categoricals with the training categories (a new one -> missing)."""
         X = X[self.features_].copy()
         for col, categories in self.categories_.items():
@@ -160,7 +160,7 @@ class XGBoostProgress(xgb.callback.TrainingCallback):
 # 4. CatBoost: ordered target statistics for categories, robust default settings
 # ============================================================================
 class CatBoost(Booster):
-    def _prepare(self, X: pd.DataFrame) -> pd.DataFrame:
+    def prepare(self, X: pd.DataFrame) -> pd.DataFrame:
         """CatBoost encodes categories itself and wants them as plain text."""
         X = X[self.features_].copy()
         for col in self.categories_:

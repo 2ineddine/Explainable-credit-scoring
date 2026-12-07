@@ -4,7 +4,7 @@ PYTHON      := .venv/bin/python
 PYTHON_BASE ?= python3.11
 STEP        := $(PYTHON) -m credit_scoring.pipeline
 
-.PHONY: help setup data ingest features split prepare train report run dashboard test lint format
+.PHONY: help setup data ingest features split prepare train explain report slides run dashboard test lint format
 
 help:  ## List the available commands
 	@grep -E '^[a-z-]+:.*## ' Makefile | awk 'BEGIN {FS = ":.*## "}; {printf "  make %-10s %s\n", $$1, $$2}'
@@ -33,9 +33,17 @@ prepare: data ingest features split  ## Steps 1-4 in one go
 train:  ## 5. Train the scorecard and the challengers, compare on valid and test
 	$(STEP).step5_train
 
-report:  ## 6. Figures and numbers of the results report, then report/report.pdf
-	$(STEP).step6_report
+explain:  ## 6. SHAP values and reason codes for every test applicant
+	$(STEP).step6_explain
+
+report:  ## 7. Figures and numbers of the results report, then report/report.pdf
+	$(STEP).step7_report
 	cd report && latexmk -pdf -interaction=nonstopmode -halt-on-error -quiet report.tex
+
+# --- Team presentation (outside the pipeline: reads the saved models and results) -------
+slides:  ## One deck per model in slides/: slide, then its speaker script (after make report)
+	$(PYTHON) slides/src/figures.py
+	$(PYTHON) slides/src/build.py
 
 # --- Full run with the live dashboard -------------------------------------------
 run:  ## Steps 1-5 as one fresh run (follow it with ./run.sh)
@@ -54,9 +62,9 @@ test:  ## Run the unit tests
 	$(PYTHON) -m pytest
 
 lint:  ## Check code style and common mistakes
-	$(PYTHON) -m ruff check src tests
-	$(PYTHON) -m ruff format --check src tests
+	$(PYTHON) -m ruff check src tests slides/src
+	$(PYTHON) -m ruff format --check src tests slides/src
 
 format:  ## Reformat the code
-	$(PYTHON) -m ruff format src tests
-	$(PYTHON) -m ruff check --fix src tests
+	$(PYTHON) -m ruff format src tests slides/src
+	$(PYTHON) -m ruff check --fix src tests slides/src

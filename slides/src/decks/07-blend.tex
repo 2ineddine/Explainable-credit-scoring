@@ -1,0 +1,350 @@
+% Deck 7: the blend, stacking the six models' log-odds with a logistic regression.
+\documentclass[aspectratio=169, 11pt, t]{beamer}
+\usepackage{theme}
+\deck{The blend}{blend}
+\steps{Diversity, Stacking, Weights, Methods}
+
+\begin{document}
+\handbookcover{Six models, one logistic regression on top}
+
+% ----------------------------------------------------------------------------
+\titleframe{Explainable credit scoring \textperiodcentered\ deck 7 of 8 \textperiodcentered\ ensemble}
+  {Six models, one logistic regression on top}{%
+  \begin{columns}[T, onlytextwidth]
+    \column{0.5\textwidth}\small
+    \textbf{In one sentence.} The blend's log-odds are a weighted sum of the six models'
+    log-odds, with weights fitted by a logistic regression on the validation applicants.
+    \par\vspace{2mm}\muted{Stacking: Wolpert, \emph{Stacked generalization}, Neural Networks,
+    1992. Also tried: ensemble selection (Caruana et al., ICML 2004) and a grid of weights.}
+    \column{0.46\textwidth}
+    \stat{\R{blend.auc}}{test AUC, the best}\hfill\stat{\R{delta.best}}{AUC over the best single
+    model}\hfill\stat{\R{approval.blend.bad_rate}}{defaults among the approved}
+  \end{columns}}
+
+\begin{script}{1:00}
+\key{The blend combines all six models with weights learnt by a logistic regression; it is the most accurate model.}
+\ask{Is this the same as averaging the models?}{No: an average uses equal weights on PDs. Here
+the weights are fitted, they apply to log-odds, and one of them is even negative.}
+The last model is not a new algorithm but a combination of the six we have seen.
+
+\cue{read the sentence} The blend takes each model's log-odds of default, multiplies it by a
+weight, and adds them up. The weights are chosen by a logistic regression fitted on the
+validation applicants, which none of the models was trained on. This technique is called
+stacking, and goes back to Wolpert in 1992.
+
+The result is our most accurate model: an AUC of \R{blend.auc}, a small but statistically clear gain
+over the best single model, and the lowest default rate among approved applicants.
+
+Four steps: why combining works at all, how stacking fits the weights, how to read those
+weights, including a negative one, and how stacking compares with simpler ways of blending.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{How it works}
+\begin{frame}{Why combining works: the models disagree a little\tracker{1}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.47\textwidth}
+    \includegraphics[width=\linewidth]{blend_corr}
+    \par\scriptsize\muted{Correlation of the six models' test log-odds.}
+    \column{0.49\textwidth}
+    \begin{itemize}\small
+      \item Every pair agrees strongly, not perfectly
+      \item The three boosters: near copies (from \R{s.blend.trees_corr})
+      \item Least alike challengers: \R{s.blend.least_pair} (\R{s.blend.least_corr})
+    \end{itemize}
+    \begin{keybox}
+      $\operatorname{Var}(\text{mean of } k) = \rho\,\sigma^2 + \dfrac{1-\rho}{k}\,\sigma^2$
+    \end{keybox}
+    \begin{intuition}Averaging cancels only the errors the models do not share: a different
+    model is worth more than three similar ones.\end{intuition}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:45}
+\key{A blend gains only from disagreement; the different models matter most.}
+\ask{With correlations this high, is there anything to gain?}{A little, and it is
+measurable: the errors that remain after a good model are the hard cases, and even a small
+uncorrelated part of them is worth averaging out.}
+Why should combining models help at all? Because they make partly different errors.
+
+\cue{point at the matrix} This is the correlation between the six models' log-odds on the test
+applicants. Every pair agrees strongly, as expected: they all learnt the same risk. But not
+perfectly. The three boosting libraries are close to copies of each other. The least similar
+challengers are the pair shown: different families, different errors. The scorecard is the
+most different of all, simply because it is less accurate.
+
+\cue{point at the formula} The same formula as in the TabM deck: when you average models whose
+errors have correlation rho, the shared part of the error stays, and only the independent part
+shrinks. With correlations near one, three tree models are worth little more than one.
+
+That is the intuition to keep: in a committee, a member who thinks differently is worth more
+than another copy of the majority. The question is how to weigh the members.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{Stacking: a logistic regression on the models' log-odds\tracker{2}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.52\textwidth}
+    \begin{keybox}
+      $\displaystyle \ln\frac{p_{\text{blend}}}{1-p_{\text{blend}}} = \sum_{m=1}^{6} w_m
+      \ln\frac{p_m}{1-p_m}$
+    \end{keybox}
+    \begin{enumerate}\small
+      \item Each model is trained on the \textbf{training} applicants only
+      \item It scores the \textbf{validation} applicants, which it has never seen
+      \item A logistic regression, no intercept, on those six log-odds fits the $w_m$
+      \item PDs are capped to $[10^{-6}, 1-10^{-6}]$ so that log-odds stay finite
+    \end{enumerate}
+    \column{0.44\textwidth}
+    \begin{intuition}[Why log-odds] A weighted sum of log-odds is a weighted geometric mean of
+    odds: $\text{odds}_{\text{blend}} = \prod_m \text{odds}_m^{\,w_m}$. Each model multiplies the
+    odds by its evidence, as experts would.\end{intuition}
+    \begin{inproject}[Why validation] On their own training applicants the models look far
+    better than they are (LightGBM's train AUC: 0.89). Weights fitted there would reward the
+    most overfitted model.\end{inproject}
+  \end{columns}
+\end{frame}
+
+\begin{script}{2:00}
+\key{Stacking fits six weights by maximum likelihood on data the models never saw, in log-odds.}
+\ask{Why no intercept?}{Each model is already calibrated, so its log-odds already include the
+base rate; an intercept would only add a free shift that the weights do not need.}
+How are the weights chosen? \cue{point at the formula} The blend's log-odds are a weighted sum
+of the six models' log-odds, and the weights come from a logistic regression whose inputs are
+those six log-odds.
+
+The crucial point is which data it is fitted on. \cue{follow the steps} Each model is trained on
+the training applicants only. It then scores the validation applicants, which it has never
+seen. The logistic regression is fitted on those validation scores. Why not on the training
+scores? Because there the models look far better than they are: LightGBM's training AUC is
+0.89. Weights fitted on training data would reward the most overfitted model. On validation,
+every model is judged on new applicants.
+
+Why log-odds rather than PDs? A weighted sum of log-odds is a weighted geometric mean of odds:
+each model multiplies the odds of default by its own evidence. That is the natural way to pool
+probabilistic experts, and fitting it by log loss keeps the blended PD calibrated. The PDs are
+capped at one in a million so that no model can send the log-odds to infinity.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{The weights, and a negative one\tracker{3}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.5\textwidth}
+    \includegraphics[width=\linewidth]{blend_weights}
+    \par\scriptsize\muted{Fitted on the \R{data.valid} validation applicants.}
+    \column{0.46\textwidth}
+    \begin{itemize}\small
+      \item The five challengers weigh about the same, and sum to \R{weight.challengers}
+      \item TabM, weaker alone, and the EBM weigh as much as the trees: they disagree more
+      \item The \textbf{scorecard is negative}: \R{weight.scorecard}
+    \end{itemize}
+    \begin{intuition}[The negative weight] Every challenger already contains the scorecard's
+    information. Summing them counts it more than once; the blend takes a little back. As in any
+    regression on correlated inputs, a weight is not an importance.\end{intuition}
+  \end{columns}
+\end{frame}
+
+\begin{script}{2:00}
+\key{Weights reward what each model adds beyond the others; the scorecard's is negative because its information is counted already.}
+\ask{Doesn't a negative weight mean the scorecard is harmful?}{No. It means: given the five
+challengers, the information the scorecard carries is already over-represented, so the blend
+subtracts a little of it. Alone, the scorecard is a perfectly sensible model.}
+\cue{point at the bars} Here are the fitted weights. The five challengers get similar weights,
+around 0.2 each, and they sum to more than one. TabM, though weaker alone, and the EBM, level
+with CatBoost, weigh as much as the trees, for the reason we saw: they disagree more.
+
+And the scorecard gets a negative weight. This surprises people, so let us be precise. Every
+challenger already contains what the scorecard knows: the external scores, the payment
+history. Adding up five models that each contain it counts that information several times,
+which is also why the challenger weights sum above one. The regression corrects for that by
+subtracting a little of the purest copy of it, the scorecard, to leave more room for what the
+challengers add beyond it.
+
+It is exactly what happens in a multiple regression with correlated inputs: a coefficient
+measures what an input adds given the others, not how important it is alone. So never read a
+blend weight as an importance.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{Blending methods compared\tracker{4}}
+  \footnotesize\renewcommand{\arraystretch}{1.1}
+  \begin{tabularx}{\textwidth}{@{}Yrr@{}}
+    \toprule
+    Method (weights fitted on validation) & Test AUC & Test log loss \\
+    \midrule
+    \BlendMethodRows
+    \bottomrule
+  \end{tabularx}
+  \par\vspace{2mm}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.48\textwidth}
+    \begin{itemize}\small
+      \item Even a plain average beats the best single model
+      \item PDs or log-odds, equal or fitted weights: the same within noise
+      \item Only the scorecard, with its negative weight, adds a little more
+    \end{itemize}
+    \column{0.48\textwidth}
+    \begin{inproject}Also tried: ensemble selection (Caruana) and an exhaustive grid of PD
+    weights in 5\% steps. Both gave the scorecard no weight, and both fitted validation less
+    well under five-fold cross-validation.\end{inproject}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:45}
+\key{Any sensible blend beats the best single model; beyond a plain average, only the scorecard's negative weight adds anything.}
+\ask{Were these compared on the test set to choose?}{No. The choice was made by five-fold
+cross-validation inside the validation split. The test column is shown once, for this slide,
+and changes nothing.}
+How much does the method matter? \cue{point at the table} Each row is a way of combining the
+models, fitted on validation and scored once on the test split.
+
+The first row is the reference: the best single model, chosen on validation. A plain average
+of the five challengers' PDs already beats it clearly. Averaging their log-odds instead, or
+fitting their weights by stacking, changes almost nothing: the same AUC to the fourth decimal,
+log losses that differ in the fifth. That is noise. The one step that helps is including the
+scorecard, with its negative weight: the lowest log loss and the best AUC. That is our blend.
+
+So the message is not that stacking is magic. Any sensible combination of diverse models beats
+the best one alone. Stacking is the principled version, one logistic regression with six
+parameters fitted by likelihood, and the only one that can give a model a negative weight.
+
+During the project we also tried Caruana's ensemble selection and an exhaustive grid of
+weights. Both left the scorecard out, and both fitted less well under cross-validation.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{Results}
+\begin{frame}{Results: the best ranking, and the best decision}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.52\textwidth}
+    \includegraphics[width=\linewidth]{blend_approval}
+    \par\scriptsize\muted{Test split. Approving from the lowest PD up; dashed: \R{approval.rate}.}
+    \column{0.44\textwidth}
+    \small
+    \begin{tabularx}{\linewidth}{@{}Yr@{}}
+      \toprule
+      AUC & \R{blend.auc} \\
+      \quad\muted{95\% interval} & \muted{\R{blend.auc_ci}} \\
+      AUC gain, best single & \R{delta.best} \\
+      \quad\muted{95\% interval} & \muted{\R{delta.best_ci}} \\
+      AUC gain, EBM & \R{delta.blend_ebm} \\
+      \quad\muted{95\% interval} & \muted{\R{delta.blend_ebm_ci}} \\
+      ECE (calibration) & \R{blend.ece} \\
+      Hosmer--Lemeshow $p$ & \R{blend.hl_p} \\
+      Bad rate at \R{approval.rate} & \R{approval.blend.bad_rate} \\
+      Defaulters refused & \R{approval.blend.refused_defaults} \\
+      \bottomrule
+    \end{tabularx}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:45}
+\key{The blend is the most accurate and well calibrated; its edge over the EBM is real but small.}
+\ask{Is a gain of a quarter of an AUC point worth six models?}{That is the business question.
+Statistically it is real, the interval excludes zero. Commercially it depends on volumes; many
+banks would rather run the EBM and keep the blend as a challenger.}
+\cue{point at the curves} This is the decision view. Approving applicants from the lowest PD up,
+the curve shows the default rate among those approved. Lower is better. The blend, in pink, is
+lowest across the range; the EBM, in green, is very close; the scorecard, in blue, is clearly
+higher. At 80 percent approval, the blend's approved applicants default at
+\R{approval.blend.bad_rate}, against \R{approval.scorecard.bad_rate} for the scorecard.
+
+\cue{point at the table} The blend's AUC is the best, and its gain over the best single model
+has a paired interval that excludes zero. Its gain over the EBM is about half a point, also
+real. It is well calibrated: fitting the weights by log loss preserves calibration.
+
+So, the honest summary: the blend is the most accurate model, the EBM is nearly as good and
+exactly readable, and the scorecard trails. Which one to deploy is a trade-off between that
+last half point and the cost of running and explaining six models.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{Explaining a blend: linearity does the work}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.5\textwidth}
+    \begin{keybox}
+      $\displaystyle \phi_j^{\text{blend}} = \sum_{m} w_m\,\phi_j^{(m)}$
+    \end{keybox}
+    \begin{itemize}\small
+      \item $\phi_j^{(m)}$: contribution of feature $j$ to model $m$'s log-odds (SHAP value,
+        deck 8)
+      \item The blend is linear in the models' log-odds, so its contributions are the same
+        weighted sum: exact, given the models' own
+      \item Where a PD was capped, that model's contributions are scaled down to match
+    \end{itemize}
+    \column{0.46\textwidth}
+    \begin{intuition}If the blend is 0.25 of TabM plus 0.23 of XGBoost and so on, then each
+    reason of the blend is 0.25 of TabM's reason plus 0.23 of XGBoost's, and so on.\end{intuition}
+    \begin{inproject}The blend's reasons add up to its log-odds within \R{reasons.blend_error}
+    points on average: the only error is TabM's estimate, times its weight.\end{inproject}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:15}
+\key{The blend's explanation is the weighted sum of its models' explanations.}
+\ask{And the negative scorecard weight?}{It enters the sum like any other: the blend's
+contribution of a feature includes minus 0.13 times the scorecard's contribution of it. The
+total still adds up to the blend's log-odds.}
+One more property, which prepares the last deck.
+
+A blend of six models sounds impossible to explain. It is not, because it is linear in the
+models' log-odds. \cue{point at the formula} If each model's log-odds can be split into one
+contribution per feature, which is what SHAP values do, then the blend's contributions are just
+the same weighted sum of the models' contributions. Linear in, linear out.
+
+So the blend's reasons are exact given each model's own reasons. Where a model's PD hit the cap
+of one in a million, its contributions are scaled down to match what actually entered the
+blend.
+
+In practice the blend's contributions add up to its log-odds within a small fraction of a
+scorecard point. The only source of error is TabM, whose contributions are estimated, times its
+weight. How those per-model contributions are computed is the subject of deck 8.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{Verdict}
+\begin{frame}{Advantages and drawbacks}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.48\textwidth}
+    \begin{verdict}{Advantages}
+      \pro \textbf{Most accurate}: AUC \R{blend.auc}, bad rate \R{approval.blend.bad_rate}
+      \pro \textbf{Calibrated}: weights fitted by log loss (ECE \R{blend.ece})
+      \pro \textbf{Cheap and principled}: six weights, one logistic regression, seconds to fit
+      \pro \textbf{Robust}: no single model's quirks dominate
+      \pro \textbf{Explainable by linearity}: reasons are the weighted sum of the models'
+    \end{verdict}
+    \column{0.48\textwidth}
+    \begin{verdict}{Drawbacks}
+      \con \textbf{Heaviest system}: six models, \R{boosting.trees} trees and a network to run,
+        monitor and retrain
+      \con \textbf{Small edge}: \R{delta.best} over the best model, \R{delta.blend_ebm} over
+        the EBM
+      \con \textbf{Weights are not importances}; a negative one confuses readers
+      \con \textbf{Spends validation data} on the weights, which shift at each retraining
+      \con \textbf{Reasons are only as good as the parts}: TabM's are estimates
+    \end{verdict}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:30}
+\key{The best accuracy for the highest operating cost; the EBM is the pragmatic alternative.}
+\ask{What would you deploy?}{The EBM for decisions, because every reason is exact, and the blend
+as a challenger that flags the applications where the two disagree for a human to review.}
+The balance sheet for the blend.
+
+\cue{left column} It is the most accurate model, and calibrated, because the weights are fitted
+by log loss. It is cheap and principled: six weights, one logistic regression. It is robust:
+no single model's quirks dominate. And thanks to linearity, its reasons are well defined.
+
+\cue{right column} The costs are operational. It is the heaviest system: six models to run, to
+monitor for drift, and to retrain, with thousands of trees and a neural network inside. Its
+edge is small: a quarter of a point over the best single model, half a point over the EBM. Its
+weights are easy to misread, and the negative one needs explaining every time. It spends the
+validation data on the weights, and they move at each retraining. And its reasons are only as
+good as its parts.
+
+My recommendation: decide with the EBM, and run the blend alongside as a challenger. Which
+brings us to the last deck: how every one of these decisions gets its reasons.
+\end{script}
+
+\end{document}

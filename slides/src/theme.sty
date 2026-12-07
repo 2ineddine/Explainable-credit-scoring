@@ -1,0 +1,259 @@
+% Theme of the slide decks (slides/src/decks/*.tex). Built by slides/src/build.py.
+%
+% Two builds of every deck, from the same source:
+%   projection   the slides only, to put on the screen          slides/projection/NN-name.pdf
+%   handbook     a cover, then every slide (even pages) followed  slides/NN-name.pdf
+%                by its speaker script (odd pages)
+% The build passes \def\buildmode{handbook} for the second one.
+%
+% In a deck:
+%   \deck{XGBoost}{xgboost}            title of the deck, accent colour (one per model)
+%   \steps{Gradients, Tree, Leaves}    the steps shown by \tracker{n} in a frame title
+%   \begin{script}{1:30} ... \end{script}   after each frame: what to say (handbook only)
+%       inside: \key{main message}  \ask{likely question}{answer}  \cue{stage direction}
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{theme}[2026/12/07 Explainable credit scoring decks]
+
+% ============================================================================
+% 1. Fonts and packages
+% ============================================================================
+\usepackage[T1]{fontenc}
+\usepackage{libertine}                 % Biolinum (sans) on slides, Libertine (serif) in scripts
+\usepackage[libertine]{newtxmath}
+\usefonttheme{professionalfonts}       % keep newtxmath in formulas
+\usepackage{microtype}
+\usepackage{booktabs, tabularx, array, graphicx, environ, fontawesome5}
+\usepackage[most]{tcolorbox}
+\usepackage{tikz, pgfplots}
+\usetikzlibrary{positioning, arrows.meta, calc, fit, backgrounds, shapes.misc, decorations.pathreplacing}
+\pgfplotsset{compat=1.18}
+
+% ============================================================================
+% 2. Colours: ink and greys for text, one accent per model (those of the report figures)
+% ============================================================================
+\definecolor{ink}{HTML}{191919}
+\definecolor{muted}{HTML}{666666}
+\definecolor{faint}{HTML}{A6A6A6}
+\definecolor{rule}{HTML}{D9D9D9}
+\definecolor{paper}{HTML}{F5F5F3}      % boxes, and the background of script pages
+\definecolor{good}{HTML}{0B7A3B}       % advantages (with a check mark, never colour alone)
+\definecolor{bad}{HTML}{B3261E}        % drawbacks (with a cross)
+\definecolor{scorecard}{HTML}{257DE0}
+\definecolor{lightgbm}{HTML}{F47230}
+\definecolor{xgboost}{HTML}{00B894}
+\definecolor{catboost}{HTML}{F2A600}
+\definecolor{ebm}{HTML}{008A17}
+\definecolor{tabm}{HTML}{6A4CE2}
+\definecolor{blend}{HTML}{EE7FAC}
+\definecolor{neutral}{HTML}{191919}
+\colorlet{accent}{neutral}
+
+% ============================================================================
+% 3. Deck settings
+% ============================================================================
+\newif\ifhandbook
+\ifdefined\buildmode\handbooktrue\fi
+\newcommand{\decktitle}{}
+\newcommand{\deck}[2]{\renewcommand{\decktitle}{#1}\colorlet{accent}{#2}}
+\providecommand{\projectionpdf}{}        % set by build.py: the slides-only PDF, for thumbnails
+
+% Numbers: \R{key} from the report (report/generated) and the slides (slides/src/generated)
+\input{../../report/generated/numbers.tex}
+\input{generated/slide-numbers.tex}
+\graphicspath{{generated/}{../../report/generated/}}
+\newcommand{\R}[1]{\ifcsname r@#1\endcsname\csname r@#1\endcsname\else\errmessage{Unknown result: #1}\fi}
+
+% ============================================================================
+% 4. Slide layout
+% ============================================================================
+\setbeamersize{text margin left=10mm, text margin right=10mm}
+\setbeamertemplate{navigation symbols}{}
+\setbeamercolor{normal text}{fg=ink, bg=white}
+\setbeamercolor{structure}{fg=ink}
+\setbeamercolor{alerted text}{fg=ink}
+\setbeamerfont{alerted text}{series=\bfseries}
+\setbeamerfont{frametitle}{size=\Large, series=\bfseries}
+\setbeamerfont{kicker}{size=\scriptsize}
+\setbeamerfont{footline}{size=\tiny}
+
+% A thin accent bar at the top of every slide
+\setbeamertemplate{background}{%
+  \begin{tikzpicture}
+    \useasboundingbox (0,0) rectangle (\paperwidth,\paperheight);
+    \fill[accent] (0,\paperheight-1.1mm) rectangle (\paperwidth,\paperheight);
+  \end{tikzpicture}}
+
+% Kicker (DECK · SECTION) above the title
+\setbeamertemplate{frametitle}{%
+  \vspace*{3.2mm}%
+  {\usebeamerfont{kicker}\color{muted}\textls[60]{\MakeUppercase{\decktitle}}%
+   \ifx\currentphase\@empty\else\ \textcolor{accent}{\rule[0.3ex]{0.7ex}{0.7ex}}\ %
+   \textls[60]{\MakeUppercase{\currentphase}}\fi}\par
+  \vspace{0.6mm}%
+  {\usebeamerfont{frametitle}\color{ink}\insertframetitle}\par
+  \vspace{-0.5mm}}
+
+\setbeamertemplate{footline}{%
+  \usebeamerfont{footline}\color{faint}%
+  \hbox to \paperwidth{\hspace{10mm}Explainable credit scoring\ \textperiodcentered\ \decktitle
+    \hfill\insertframenumber\,/\,\inserttotalframenumber\hspace{10mm}}%
+  \vspace{3.5mm}}
+
+\setbeamertemplate{itemize items}{\textcolor{accent}{\rule[0.32ex]{0.75ex}{0.75ex}}}
+\setbeamertemplate{itemize subitem}{\textcolor{faint}{\rule[0.4ex]{0.6ex}{0.6ex}}}
+\setbeamertemplate{enumerate items}{%
+  \tikz[baseline=(n.base)]\node[circle, fill=accent!18, inner sep=0.5pt, minimum size=1.25em,
+    font=\scriptsize\bfseries\color{ink}] (n) {\insertenumlabel};}
+\setlength{\leftmargini}{1.3em}
+\setbeamertemplate{itemize/enumerate body begin}{\setlength{\itemsep}{0.35ex}}
+
+% The phase of the talk (Intuition, How it works, ...) heads the kicker: \phase{How it works}
+\newcommand{\currentphase}{}
+\newcommand{\phase}[1]{\gdef\currentphase{#1}}
+
+% ============================================================================
+% 5. Step tracker: \steps{A, B, C} once, then \tracker{2} inside a frame title
+% ============================================================================
+\newcommand{\steplist}{}
+\newcommand{\steps}[1]{\renewcommand{\steplist}{#1}}
+\newcommand{\tracker}[1]{%
+  \begin{tikzpicture}[remember picture, overlay]
+    \node[anchor=north east, inner sep=0pt] at ([xshift=-10mm, yshift=-3.6mm]current page.north east) {%
+      \begin{tikzpicture}[chip/.style={font=\tiny, inner xsep=1.3mm, inner ysep=0.9mm,
+          rounded corners=0.9mm, text height=1.4ex, text depth=0.3ex, line width=0.3pt}]
+        \foreach \name [count=\i] in \steplist {%
+          \pgfmathtruncatemacro{\prev}{\i-1}%
+          \ifnum\i=1 \tikzset{place/.style={anchor=west, at={(0,0)}}}%
+          \else\tikzset{place/.style={right=0.9mm of s\prev}}\fi
+          \ifnum\i=#1
+            \node[chip, place, fill=ink, text=white] (s\i) {\textbf{\i}\ \name};
+          \else\ifnum\i<#1
+            \node[chip, place, draw=ink, text=ink] (s\i) {\i\ \name};
+          \else
+            \node[chip, place, draw=rule, text=faint] (s\i) {\i\ \name};
+          \fi\fi}
+      \end{tikzpicture}};
+  \end{tikzpicture}}
+
+% ============================================================================
+% 6. Boxes and lists
+% ============================================================================
+\tcbset{deckbox/.style={enhanced, boxrule=0pt, arc=0.6mm, left=2.6mm, right=2.6mm,
+  top=1.3mm, bottom=1.3mm, fontupper=\small, before skip=1.2mm, after skip=1.2mm}}
+% Intuition: the plain-words version of a mechanism
+\newtcolorbox{intuition}[1][Intuition]{deckbox, colback=accent!8, borderline west={1mm}{0pt}{accent},
+  before upper={\textbf{\faLightbulb[regular]\ #1.}\ }}
+% In our project: what the pipeline actually does
+\newtcolorbox{inproject}[1][In our project]{deckbox, colback=paper, borderline west={1mm}{0pt}{faint},
+  before upper={\textbf{\faCog\ #1.}\ }}
+% A formula or definition to remember
+\newtcolorbox{keybox}[1][]{deckbox, colback=white, colframe=rule, boxrule=0.4pt, halign=flush center, #1}
+% Advantages and drawbacks
+\newcommand{\pro}{\item[\textcolor{good}{\faCheck}]}
+\newcommand{\con}{\item[\textcolor{bad}{\faTimes}]}
+\newenvironment{verdict}[1]{%
+  \par\textbf{#1}\par\vspace{0.6mm}\color{rule}\hrule\color{ink}\vspace{0.8mm}
+  \begin{itemize}\small\setlength{\itemsep}{0.7ex}}{\end{itemize}}
+% Small helpers
+\newcommand{\muted}[1]{\textcolor{muted}{#1}}
+\newcommand{\source}[1]{\par\vfill{\tiny\color{faint}#1}\par}
+\newcommand{\chip}[1]{\tikz[baseline=(c.base)]\node[fill=accent!15, rounded corners=0.7mm,
+  inner xsep=1mm, inner ysep=0.4mm, font=\scriptsize] (c) {#1};}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+% A key figure under the title of the opening slide: \stat{0.793}{test AUC} (beamer already has \fact)
+\newcommand{\stat}[2]{\begin{minipage}[t]{0.31\linewidth}\raggedright{\LARGE\bfseries #1}\par\vspace{0.6mm}{\scriptsize\color{muted}#2\par}\end{minipage}}
+% The opening slide of a deck: \titleframe{kicker}{subtitle}{content}
+\newcommand{\titleframe}[3]{%
+  \begin{frame}
+    \vspace*{4mm}
+    {\usebeamerfont{kicker}\color{muted}\textls[60]{\MakeUppercase{#1}}}\par\vspace{2.5mm}
+    {\fontsize{28}{32}\selectfont\bfseries\decktitle}\par\vspace{2mm}
+    {\large\color{muted}#2}\par\vspace{3.5mm}
+    \tikz\fill[accent] (0,0) rectangle (18mm,0.9mm);\par\vspace{5mm}
+    #3
+  \end{frame}}
+% Algorithm boxes: numbered lines in a light frame
+\newtcolorbox{algo}[1][Algorithm]{deckbox, colback=white, colframe=rule, boxrule=0.4pt, fontupper=\footnotesize,
+  title={#1}, coltitle=ink, colbacktitle=paper, fonttitle=\footnotesize\bfseries, toptitle=0.4mm, bottomtitle=0.4mm}
+
+% ============================================================================
+% 7. Speaker scripts (handbook build only)
+% ============================================================================
+% Pass 1 reads \key, \ask and \cue-free text into macros; pass 2 typesets the text alone.
+\newcommand{\scriptkey}{}
+\newcommand{\scriptq}{}
+\newcommand{\scripta}{}
+\newcommand{\cue}[1]{{\color{muted}\itshape[#1]}}
+\newcommand{\storekey}[1]{\gdef\scriptkey{#1}}
+\newcommand{\storeask}[2]{\gdef\scriptq{#1}\gdef\scripta{#2}}
+\newcommand{\dropone}[1]{}
+\newcommand{\droptwo}[2]{}
+\newcounter{talkseconds}
+\def\addtalk#1:#2\relax{\addtocounter{talkseconds}{\numexpr #1*60+#2\relax}}
+
+\NewEnviron{script}[1]{%
+  \addtalk#1\relax
+  \ifhandbook
+    \begingroup
+    \gdef\scriptkey{}\gdef\scriptq{}\gdef\scripta{}%
+    \setbox0\vbox{\let\key\storekey\let\ask\storeask\BODY}%
+    \setbeamertemplate{background}{\tikz\fill[paper] (0,0) rectangle (\paperwidth,\paperheight);}%
+    \setbeamertemplate{footline}{}%
+    \begin{frame}[noframenumbering]
+      \vspace*{-1mm}
+      {\usebeamerfont{kicker}\color{muted}\textls[60]{SPEAKER SCRIPT}\ \textcolor{accent}{\rule[0.3ex]{0.7ex}{0.7ex}}\
+       \textls[60]{SLIDE \insertframenumber\ OF \inserttotalframenumber}\hfill
+       \faClock[regular]\ #1 min}\par
+      \vspace{0.4mm}{\color{rule}\hrule}\vspace{2mm}
+      \begin{columns}[T, onlytextwidth]
+        \begin{column}{0.33\textwidth}
+          \setlength{\fboxsep}{0pt}\setlength{\fboxrule}{0.3pt}%
+          \fcolorbox{rule}{white}{\includegraphics[page=\the\value{framenumber}, width=\dimexpr\linewidth-0.6pt]{\projectionpdf}}\par
+          \vspace{2mm}
+          {\scriptsize\textbf{Key message}\par\vspace{0.4mm}\scriptkey\par}
+          \ifx\scriptq\@empty\else
+            \vspace{2mm}
+            {\scriptsize\textbf{If asked:} \itshape\scriptq\par\vspace{0.4mm}\upshape\scripta\par}
+          \fi
+        \end{column}
+        \begin{column}{0.63\textwidth}
+          \rmfamily\footnotesize\setlength{\parskip}{0.8ex}\linespread{1.04}\selectfont
+          \let\key\dropone\let\ask\droptwo
+          \BODY\par
+        \end{column}
+      \end{columns}
+    \end{frame}
+    \endgroup
+  \fi}
+
+% Cover of the handbook: page 1, so that every slide falls on an even page and its script
+% on the odd page after it (side by side in a two-page view).
+\newcommand{\talkminutes}{0}  % from the previous run, through the .aux file (rounded)
+\AtEndDocument{\immediate\write\@auxout{\gdef\string\talkminutes{\the\numexpr\value{talkseconds}/60\relax}}}
+\newcommand{\handbookcover}[1]{%
+  \ifhandbook
+    {\setbeamertemplate{footline}{}%
+    \begin{frame}[noframenumbering]
+      \vspace*{4mm}
+      {\usebeamerfont{kicker}\color{muted}\textls[60]{EXPLAINABLE CREDIT SCORING \textperiodcentered\ PRESENTER HANDBOOK}}\par
+      \vspace{3mm}
+      {\Huge\bfseries \decktitle}\par\vspace{2mm}
+      {\large\color{muted} #1}\par
+      \vspace{7mm}
+      \begin{tikzpicture}
+        \fill[accent] (0,0) rectangle (24mm,1mm);
+      \end{tikzpicture}\par\vspace{5mm}
+      \begin{minipage}[t]{0.62\textwidth}\small
+        \textbf{How to use this handbook.} Every slide is on an even page; the page after it
+        is its speaker script: what to say, the one message to land, the time to spend, and the
+        question the audience is likely to ask. Open it as a two-page spread to see both.
+        To project, use the slides-only file:
+        \texttt{projection/\jobname.pdf}.
+      \end{minipage}\hfill
+      \begin{minipage}[t]{0.3\textwidth}\small
+        \textbf{\inserttotalframenumber} slides\par
+        about \textbf{\talkminutes} minutes of talk\par
+        audience: data and engineering team
+      \end{minipage}
+    \end{frame}}
+  \fi}

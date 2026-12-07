@@ -77,12 +77,17 @@ def missing_blocks(X: pd.DataFrame) -> list[str]:
 
     An applicant with no bureau history misses every BUREAU_* feature: one flag says it all.
     """
-    first_of_block = {}  # pattern of missing rows -> first feature with that pattern
+    return list(missing_block_members(X))
+
+
+def missing_block_members(X: pd.DataFrame) -> dict[str, list[str]]:
+    """First feature of each block of features missing together -> every feature of the block."""
+    blocks: dict[bytes, list[str]] = {}  # pattern of missing rows -> features with that pattern
     for col in X.columns:
         missing = X[col].isna().to_numpy()
         if missing.any():
-            first_of_block.setdefault(np.packbits(missing).tobytes(), col)
-    return list(first_of_block.values())
+            blocks.setdefault(np.packbits(missing).tobytes(), []).append(col)
+    return {features[0]: features for features in blocks.values()}
 
 
 def as_text(X: pd.DataFrame) -> pd.DataFrame:

@@ -5,10 +5,10 @@
     pd_ = model.predict_proba(X)                               # probability of default
     model.importance()                                         # share of importance per feature
 
-Why TabM: in the largest benchmark of deep learning on tabular data to date, it is the
-network that comes closest to gradient-boosted trees. The k members share their weight
-matrices (BatchEnsemble), each with its own small scaling vectors, so an ensemble of k
-networks costs little more than one, and their mean PD is better than any member's.
+Why TabM: it is among the strongest deep-learning models for tabular data in recent
+benchmarks. The k members share their weight matrices (BatchEnsemble), each with its own
+small scaling vectors, so an ensemble of k networks costs little more than one, and their
+mean PD is better than any member's.
 
 Same inputs as the scikit-learn network (rank-gauss numbers, missing-value flags, one-hot
 categories), same rules as every challenger: no class weights, early stopping on the
@@ -50,7 +50,7 @@ class TabMNet:
         # 1. Inputs prepared with what the training applicants show (nothing from validation)
         self.inputs_ = InputPreparation(self.seed).fit(X)
         inputs = torch.from_numpy(self.inputs_.transform(X))
-        target = torch.as_tensor(np.asarray(y), dtype=torch.float32)
+        target = torch.tensor(np.asarray(y, dtype=np.float32))  # a copy: pandas' array is read-only
         inputs_valid = torch.from_numpy(self.inputs_.transform(X_valid))
 
         # 2. The network: k members of n_blocks layers of d_block units

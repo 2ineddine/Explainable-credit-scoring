@@ -1,80 +1,158 @@
-% Written by credit_scoring.pipeline.step6_report: do not edit.
+% Written by credit_scoring.pipeline.step7_report: do not edit.
 \expandafter\def\csname r@data.train\endcsname{215,257}
 \expandafter\def\csname r@data.valid\endcsname{46,127}
 \expandafter\def\csname r@data.test\endcsname{46,127}
 \expandafter\def\csname r@data.default_rate\endcsname{8.1\%}
-\expandafter\def\csname r@data.inputs\endcsname{155}
+\expandafter\def\csname r@data.inputs\endcsname{179}
 \expandafter\def\csname r@scorecard.characteristics\endcsname{18}
-\expandafter\def\csname r@best_single\endcsname{LightGBM}
+\expandafter\def\csname r@best_single\endcsname{XGBoost}
 \expandafter\def\csname r@bootstrap.resamples\endcsname{1,000}
-\expandafter\def\csname r@scorecard.auc\endcsname{0.750}
-\expandafter\def\csname r@scorecard.auc_ci\endcsname{0.742--0.759}
-\expandafter\def\csname r@scorecard.gini\endcsname{0.501}
-\expandafter\def\csname r@scorecard.ks\endcsname{0.380}
-\expandafter\def\csname r@scorecard.ece\endcsname{0.0035}
-\expandafter\def\csname r@scorecard.hl_p\endcsname{0.26}
+\expandafter\def\csname r@scorecard.auc\endcsname{0.752}
+\expandafter\def\csname r@scorecard.auc_ci\endcsname{0.743--0.760}
+\expandafter\def\csname r@scorecard.gini\endcsname{0.503}
+\expandafter\def\csname r@scorecard.ks\endcsname{0.383}
+\expandafter\def\csname r@scorecard.ece\endcsname{0.0026}
+\expandafter\def\csname r@scorecard.hl_p\endcsname{0.56}
 \expandafter\def\csname r@scorecard.gap\endcsname{0.000}
 \expandafter\def\csname r@scorecard.kept\endcsname{--}
-\expandafter\def\csname r@lightgbm.auc\endcsname{0.790}
-\expandafter\def\csname r@lightgbm.auc_ci\endcsname{0.782--0.797}
-\expandafter\def\csname r@lightgbm.gini\endcsname{0.579}
-\expandafter\def\csname r@lightgbm.ks\endcsname{0.438}
-\expandafter\def\csname r@lightgbm.ece\endcsname{0.0017}
-\expandafter\def\csname r@lightgbm.hl_p\endcsname{0.76}
-\expandafter\def\csname r@lightgbm.gap\endcsname{0.105}
-\expandafter\def\csname r@lightgbm.kept\endcsname{1,596}
-\expandafter\def\csname r@xgboost.auc\endcsname{0.790}
-\expandafter\def\csname r@xgboost.auc_ci\endcsname{0.783--0.798}
-\expandafter\def\csname r@xgboost.gini\endcsname{0.581}
-\expandafter\def\csname r@xgboost.ks\endcsname{0.438}
-\expandafter\def\csname r@xgboost.ece\endcsname{0.0019}
-\expandafter\def\csname r@xgboost.hl_p\endcsname{0.57}
-\expandafter\def\csname r@xgboost.gap\endcsname{0.082}
-\expandafter\def\csname r@xgboost.kept\endcsname{916}
+\expandafter\def\csname r@scorecard.minutes\endcsname{1}
+\expandafter\def\csname r@lightgbm.auc\endcsname{0.792}
+\expandafter\def\csname r@lightgbm.auc_ci\endcsname{0.784--0.800}
+\expandafter\def\csname r@lightgbm.gini\endcsname{0.584}
+\expandafter\def\csname r@lightgbm.ks\endcsname{0.440}
+\expandafter\def\csname r@lightgbm.ece\endcsname{0.0018}
+\expandafter\def\csname r@lightgbm.hl_p\endcsname{0.74}
+\expandafter\def\csname r@lightgbm.gap\endcsname{0.096}
+\expandafter\def\csname r@lightgbm.kept\endcsname{1,375}
+\expandafter\def\csname r@lightgbm.minutes\endcsname{18}
+\expandafter\def\csname r@xgboost.auc\endcsname{0.793}
+\expandafter\def\csname r@xgboost.auc_ci\endcsname{0.786--0.801}
+\expandafter\def\csname r@xgboost.gini\endcsname{0.586}
+\expandafter\def\csname r@xgboost.ks\endcsname{0.446}
+\expandafter\def\csname r@xgboost.ece\endcsname{0.0023}
+\expandafter\def\csname r@xgboost.hl_p\endcsname{0.69}
+\expandafter\def\csname r@xgboost.gap\endcsname{0.084}
+\expandafter\def\csname r@xgboost.kept\endcsname{921}
+\expandafter\def\csname r@xgboost.minutes\endcsname{24}
 \expandafter\def\csname r@catboost.auc\endcsname{0.791}
-\expandafter\def\csname r@catboost.auc_ci\endcsname{0.783--0.798}
-\expandafter\def\csname r@catboost.gini\endcsname{0.581}
-\expandafter\def\csname r@catboost.ks\endcsname{0.443}
-\expandafter\def\csname r@catboost.ece\endcsname{0.0035}
-\expandafter\def\csname r@catboost.hl_p\endcsname{0.17}
-\expandafter\def\csname r@catboost.gap\endcsname{0.052}
-\expandafter\def\csname r@catboost.kept\endcsname{1,547}
-\expandafter\def\csname r@neural_net.auc\endcsname{0.774}
-\expandafter\def\csname r@neural_net.auc_ci\endcsname{0.766--0.782}
-\expandafter\def\csname r@neural_net.gini\endcsname{0.547}
-\expandafter\def\csname r@neural_net.ks\endcsname{0.412}
-\expandafter\def\csname r@neural_net.ece\endcsname{0.0069}
-\expandafter\def\csname r@neural_net.hl_p\endcsname{$<$\,0.01}
-\expandafter\def\csname r@neural_net.gap\endcsname{0.000}
-\expandafter\def\csname r@neural_net.kept\endcsname{12}
-\expandafter\def\csname r@blend.auc\endcsname{0.792}
-\expandafter\def\csname r@blend.auc_ci\endcsname{0.785--0.800}
-\expandafter\def\csname r@blend.gini\endcsname{0.585}
-\expandafter\def\csname r@blend.ks\endcsname{0.446}
-\expandafter\def\csname r@blend.ece\endcsname{0.0032}
-\expandafter\def\csname r@blend.hl_p\endcsname{0.23}
-\expandafter\def\csname r@blend.gap\endcsname{0.084}
+\expandafter\def\csname r@catboost.auc_ci\endcsname{0.783--0.799}
+\expandafter\def\csname r@catboost.gini\endcsname{0.582}
+\expandafter\def\csname r@catboost.ks\endcsname{0.441}
+\expandafter\def\csname r@catboost.ece\endcsname{0.0025}
+\expandafter\def\csname r@catboost.hl_p\endcsname{0.51}
+\expandafter\def\csname r@catboost.gap\endcsname{0.053}
+\expandafter\def\csname r@catboost.kept\endcsname{1,542}
+\expandafter\def\csname r@catboost.minutes\endcsname{35}
+\expandafter\def\csname r@tabm.auc\endcsname{0.788}
+\expandafter\def\csname r@tabm.auc_ci\endcsname{0.781--0.796}
+\expandafter\def\csname r@tabm.gini\endcsname{0.577}
+\expandafter\def\csname r@tabm.ks\endcsname{0.438}
+\expandafter\def\csname r@tabm.ece\endcsname{0.0034}
+\expandafter\def\csname r@tabm.hl_p\endcsname{0.13}
+\expandafter\def\csname r@tabm.gap\endcsname{0.064}
+\expandafter\def\csname r@tabm.kept\endcsname{20}
+\expandafter\def\csname r@tabm.minutes\endcsname{133}
+\expandafter\def\csname r@ebm.auc\endcsname{0.791}
+\expandafter\def\csname r@ebm.auc_ci\endcsname{0.783--0.799}
+\expandafter\def\csname r@ebm.gini\endcsname{0.582}
+\expandafter\def\csname r@ebm.ks\endcsname{0.444}
+\expandafter\def\csname r@ebm.ece\endcsname{0.0027}
+\expandafter\def\csname r@ebm.hl_p\endcsname{0.30}
+\expandafter\def\csname r@ebm.gap\endcsname{0.014}
+\expandafter\def\csname r@ebm.kept\endcsname{--}
+\expandafter\def\csname r@ebm.minutes\endcsname{12}
+\expandafter\def\csname r@blend.auc\endcsname{0.796}
+\expandafter\def\csname r@blend.auc_ci\endcsname{0.788--0.803}
+\expandafter\def\csname r@blend.gini\endcsname{0.592}
+\expandafter\def\csname r@blend.ks\endcsname{0.450}
+\expandafter\def\csname r@blend.ece\endcsname{0.0016}
+\expandafter\def\csname r@blend.hl_p\endcsname{0.92}
+\expandafter\def\csname r@blend.gap\endcsname{0.069}
 \expandafter\def\csname r@blend.kept\endcsname{--}
-\expandafter\def\csname r@weight.lightgbm\endcsname{35\%}
-\expandafter\def\csname r@weight.xgboost\endcsname{30\%}
-\expandafter\def\csname r@weight.catboost\endcsname{35\%}
-\expandafter\def\csname r@neural_net.corr_blend\endcsname{0.89}
-\expandafter\def\csname r@delta.gini_points\endcsname{8.4}
-\expandafter\def\csname r@delta.scorecard\endcsname{+0.0418}
-\expandafter\def\csname r@delta.scorecard_ci\endcsname{+0.0373 to +0.0463}
+\expandafter\def\csname r@blend.minutes\endcsname{0}
+\expandafter\def\csname r@boosting.spread\endcsname{0.0023}
+\expandafter\def\csname r@boosting.trees\endcsname{3,838}
+\expandafter\def\csname r@max_valid_test_gap\endcsname{0.0024}
+\expandafter\def\csname r@weight.scorecard\endcsname{$-$0.13}
+\expandafter\def\csname r@weight.lightgbm\endcsname{0.22}
+\expandafter\def\csname r@weight.xgboost\endcsname{0.23}
+\expandafter\def\csname r@weight.catboost\endcsname{0.21}
+\expandafter\def\csname r@weight.tabm\endcsname{0.25}
+\expandafter\def\csname r@weight.ebm\endcsname{0.23}
+\expandafter\def\csname r@weight.challengers\endcsname{1.13}
+\expandafter\def\csname r@weight.boosting\endcsname{0.21 to 0.23}
+\expandafter\def\csname r@lightgbm.corr_blend\endcsname{0.99}
+\expandafter\def\csname r@xgboost.corr_blend\endcsname{0.99}
+\expandafter\def\csname r@catboost.corr_blend\endcsname{0.98}
+\expandafter\def\csname r@tabm.corr_blend\endcsname{0.96}
+\expandafter\def\csname r@ebm.corr_blend\endcsname{0.97}
+\expandafter\def\csname r@delta.gini_points\endcsname{8.9}
+\expandafter\def\csname r@delta.scorecard\endcsname{+0.0443}
+\expandafter\def\csname r@delta.scorecard_ci\endcsname{+0.0395 to +0.0489}
 \expandafter\def\csname r@delta.best\endcsname{+0.0027}
-\expandafter\def\csname r@delta.best_ci\endcsname{+0.0016 to +0.0037}
-\expandafter\def\csname r@approval.scorecard.bad_rate\endcsname{4.97\%}
+\expandafter\def\csname r@delta.best_ci\endcsname{+0.0015 to +0.0039}
+\expandafter\def\csname r@delta.ebm_scorecard\endcsname{+0.0394}
+\expandafter\def\csname r@delta.ebm_scorecard_ci\endcsname{+0.0349 to +0.0439}
+\expandafter\def\csname r@delta.blend_ebm\endcsname{+0.0049}
+\expandafter\def\csname r@delta.blend_ebm_ci\endcsname{+0.0033 to +0.0065}
+\expandafter\def\csname r@approval.scorecard.bad_rate\endcsname{4.92\%}
 \expandafter\def\csname r@approval.scorecard.refused_defaults\endcsname{51\%}
-\expandafter\def\csname r@approval.blend.bad_rate\endcsname{4.25\%}
+\expandafter\def\csname r@approval.ebm.bad_rate\endcsname{4.26\%}
+\expandafter\def\csname r@approval.ebm.refused_defaults\endcsname{58\%}
+\expandafter\def\csname r@approval.blend.bad_rate\endcsname{4.21\%}
 \expandafter\def\csname r@approval.blend.refused_defaults\endcsname{58\%}
 \expandafter\def\csname r@approval.rate\endcsname{80\%}
-\expandafter\def\csname r@approval.reduction\endcsname{14\%}
+\expandafter\def\csname r@approval.scorecard.reduction\endcsname{0\%}
+\expandafter\def\csname r@approval.ebm.reduction\endcsname{13\%}
+\expandafter\def\csname r@approval.blend.reduction\endcsname{14\%}
+\expandafter\def\csname r@reasons.n\endcsname{16}
+\expandafter\def\csname r@reasons.background\endcsname{5,000}
+\expandafter\def\csname r@reasons.references\endcsname{16}
+\expandafter\def\csname r@reasons.steps\endcsname{8}
+\expandafter\def\csname r@reasons.exact_error\endcsname{$10^{-4}$}
+\expandafter\def\csname r@reasons.tabm_error\endcsname{0.3}
+\expandafter\def\csname r@reasons.blend_error\endcsname{0.08}
+\expandafter\def\csname r@reasons.stability\endcsname{98\%}
+\expandafter\def\csname r@reasons.heaviest\endcsname{external credit scores}
+\expandafter\def\csname r@reasons.first\endcsname{external credit scores}
+\expandafter\def\csname r@reasons.first.scorecard\endcsname{87\%}
+\expandafter\def\csname r@reasons.first.ebm\endcsname{58\%}
+\expandafter\def\csname r@reasons.first.blend\endcsname{61\%}
+\expandafter\def\csname r@reasons.second\endcsname{debt and income}
+\expandafter\def\csname r@reasons.second.scorecard\endcsname{0\%}
+\expandafter\def\csname r@reasons.second.ebm\endcsname{10\%}
+\expandafter\def\csname r@reasons.second.blend\endcsname{11\%}
+\expandafter\def\csname r@agree.ebm.both\endcsname{90\%}
+\expandafter\def\csname r@agree.ebm.first\endcsname{89\%}
+\expandafter\def\csname r@agree.ebm.four\endcsname{100\%}
+\expandafter\def\csname r@agree.scorecard.both\endcsname{69\%}
+\expandafter\def\csname r@agree.scorecard.first\endcsname{78\%}
+\expandafter\def\csname r@agree.scorecard.four\endcsname{92\%}
+\expandafter\def\csname r@sensitive.scorecard.age\endcsname{0\%}
+\expandafter\def\csname r@sensitive.scorecard.family\endcsname{0\%}
+\expandafter\def\csname r@sensitive.ebm.age\endcsname{9\%}
+\expandafter\def\csname r@sensitive.ebm.family\endcsname{4\%}
+\expandafter\def\csname r@sensitive.blend.age\endcsname{4\%}
+\expandafter\def\csname r@sensitive.blend.family\endcsname{5\%}
+\expandafter\def\csname r@example.id\endcsname{149023}
+\expandafter\def\csname r@example.scorecard.pd\endcsname{16.6\%}
+\expandafter\def\csname r@example.ebm.pd\endcsname{16.8\%}
+\expandafter\def\csname r@example.blend.pd\endcsname{23.2\%}
+\expandafter\def\csname r@ebm.missing_annuity\endcsname{$-$1.4}
+\expandafter\def\csname r@ebm.lowest_other\endcsname{$-$1.0}
+\expandafter\def\csname r@reasons.card_heaviest\endcsname{5}
 \newcommand{\ResultsRows}{%
-Scorecard & 0.750 & 0.742--0.759 & 0.501 & 0.380 & 0.0686 & 0.0035 & \textbf{0.000} & 18 \\
-LightGBM & 0.790 & 0.782--0.797 & 0.579 & 0.438 & 0.0655 & \textbf{0.0017} & 0.105 & 155 \\
-XGBoost & 0.790 & 0.783--0.798 & 0.581 & 0.438 & 0.0654 & 0.0019 & 0.082 & 155 \\
-CatBoost & 0.791 & 0.783--0.798 & 0.581 & 0.443 & 0.0656 & 0.0035 & 0.052 & 155 \\
-Neural net & 0.774 & 0.766--0.782 & 0.547 & 0.412 & 0.0668 & 0.0069 & \textbf{0.000} & 155 \\
-Blend & \textbf{0.792} & 0.785--0.800 & \textbf{0.585} & \textbf{0.446} & \textbf{0.0653} & 0.0032 & 0.084 & 155 \\
+Scorecard & 0.752 & 0.743--0.760 & 0.503 & 0.383 & 0.0685 & 0.0026 & \textbf{0.000} & 18 \\
+LightGBM & 0.792 & 0.784--0.800 & 0.584 & 0.440 & 0.0652 & 0.0018 & 0.096 & 179 \\
+XGBoost & 0.793 & 0.786--0.801 & 0.586 & 0.446 & 0.0651 & 0.0023 & 0.084 & 179 \\
+CatBoost & 0.791 & 0.783--0.799 & 0.582 & 0.441 & 0.0655 & 0.0025 & 0.053 & 179 \\
+TabM & 0.788 & 0.781--0.796 & 0.577 & 0.438 & 0.0655 & 0.0034 & 0.064 & 179 \\
+EBM & 0.791 & 0.783--0.799 & 0.582 & 0.444 & 0.0655 & 0.0027 & 0.014 & 179 \\
+Blend & \textbf{0.796} & 0.788--0.803 & \textbf{0.592} & \textbf{0.450} & \textbf{0.0649} & \textbf{0.0016} & 0.069 & 179 \\
+}
+\newcommand{\ExampleRows}{%
+1 & External credit scores (23) & Credit history (11) & Credit history (12) \\
+2 & Credit card use (12) & Credit card use (8) & Credit card use (12) \\
+3 & Employment (4) & Employment (7) & Social circle (8) \\
+4 & Credit history (2) & Social circle (5) & Employment (7) \\
 }

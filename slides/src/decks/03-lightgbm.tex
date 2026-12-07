@@ -1,0 +1,467 @@
+% Deck 3: LightGBM, histogram split finding and leaf-wise growth.
+\documentclass[aspectratio=169, 11pt, t]{beamer}
+\usepackage{theme}
+\deck{LightGBM}{lightgbm}
+\steps{Recap, Histograms, Leaf-wise, Extras}
+
+\begin{document}
+\handbookcover{The same boosting, engineered for speed}
+
+% ----------------------------------------------------------------------------
+\titleframe{Explainable credit scoring \textperiodcentered\ deck 3 of 8 \textperiodcentered\ gradient boosting}
+  {The same boosting, engineered for speed}{%
+  \begin{columns}[T, onlytextwidth]
+    \column{0.5\textwidth}\small
+    \textbf{In one sentence.} XGBoost's mathematics, with two engineering ideas: find splits on
+    pre-built histograms, and always split the leaf that gains the most.
+    \par\vspace{2mm}\muted{Ke et al., \emph{LightGBM: a highly efficient gradient boosting
+    decision tree}, NeurIPS 2017 (Microsoft). The workhorse of the winning Kaggle solutions on
+    this data.}
+    \column{0.46\textwidth}
+    \stat{\R{lightgbm.auc}}{test AUC}\hfill\stat{\R{lightgbm.kept}}{trees kept}\hfill
+    \stat{\R{s.lightgbm.per_tree}\,s}{per tree (XGBoost: \R{s.xgboost.per_tree}\,s)}
+  \end{columns}}
+
+\begin{script}{1:00}
+\key{Same objective as XGBoost, different engineering: histograms and leaf-wise trees.}
+\ask{If the maths is the same, why does the AUC differ?}{It barely does: 0.792 against 0.793,
+well within the noise. The differences are in speed, memory and the shape of the trees.}
+LightGBM comes from Microsoft, published in 2017, and it was the main model of the winning
+solutions of this Kaggle competition.
+
+\cue{read the sentence} The important thing to understand is that LightGBM does not change
+the mathematics we just saw. Gradients, hessians, Newton leaf values, the same gain formula.
+What it changes is the engineering, with two main ideas. First, find splits on histograms
+built once per feature, instead of on sorted values. Second, grow each tree leaf by leaf,
+always splitting the leaf that gains the most, instead of level by level.
+
+On our data it lands at the same AUC as XGBoost, 0.792, with each tree about twice as fast
+to grow. Let us see where the speed comes from, and what it costs.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{How it works}
+\begin{frame}{Recap: one objective for all three libraries\tracker{1}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.5\textwidth}
+    \begin{keybox}
+      $F_M(x) = F_0 + \eta\sum_m f_m(x), \qquad \text{PD} = \sigma(F)$\\[1.2mm]
+      $g_i = p_i - y_i \qquad h_i = p_i(1-p_i)$\\[1.2mm]
+      $\displaystyle w^*_j = -\frac{G_j}{H_j+\lambda}$\\[1.2mm]
+      $\displaystyle \text{Gain} \propto \frac{G_L^2}{H_L+\lambda} + \frac{G_R^2}{H_R+\lambda} -
+      \frac{G^2}{H+\lambda}$
+    \end{keybox}
+    \column{0.46\textwidth}
+    \begin{itemize}\small
+      \item Each tree fits the gradients of the log loss of the trees before it
+      \item Leaf values: a Newton step, shrunk by $\lambda$
+      \item Splits: the one that removes the most loss
+      \item Early stopping on the validation log loss
+    \end{itemize}
+    \begin{intuition}The three libraries play the same game. They differ in how fast they search
+    for splits, and in the shape of the trees they allow.\end{intuition}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:15}
+\key{The game is identical to XGBoost's; only the search and the tree shapes change.}
+\ask{Does LightGBM also use second-order information?}{Yes: leaf values and gains use both G
+and H, exactly like XGBoost. It adds an L1 term on the leaf values, which we set to 0.1.}
+A one-slide recap, because everything here rests on it.
+
+\cue{point at the formulas} The model is a sum of trees in log-odds. Each tree is grown on
+the gradients and hessians of the log loss: p minus y, and p times one minus p. Leaf values
+are Newton steps shrunk by lambda, and a split is worth the loss it removes, computed from
+the sums G and H on each side.
+
+LightGBM uses exactly this. The leaf value even has the same formula, with an optional L1
+term that pulls small values to exactly zero. And it stops on the validation log loss like
+the others.
+
+So when we compare the three libraries, we compare two things: how quickly each finds the
+best splits, which determines training time, and which tree shapes each allows, which
+determines what the model can express and how it overfits.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{Idea 1: find splits on histograms\tracker{2}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.55\textwidth}
+    \includegraphics[width=\linewidth]{lgb_histogram}
+    \par\scriptsize\muted{The root of a tree, on our training applicants: every applicant at PD
+    \R{s.xgb.p0}. Orange bins hold more defaulters than predicted.}
+    \column{0.41\textwidth}
+    \begin{enumerate}\small
+      \item \textbf{Once}: cut each feature into $\le$ 255 bins, stored as 1-byte indices
+      \item \textbf{Per node}: one pass adds each applicant's $g_i$, $h_i$ to its bins
+      \item \textbf{Scan} left to right: cumulative $G_L$, $H_L$ give every threshold's gain
+      \item \textbf{Subtract}: child = parent $-$ sibling; build only the smaller child
+    \end{enumerate}
+    \begin{intuition}Sort the mail into 255 pigeonholes once, then only count
+    pigeonholes.\end{intuition}
+  \end{columns}
+\end{frame}
+
+\begin{script}{2:00}
+\key{Bin once, then every split search is a scan over 255 numbers instead of all applicants.}
+\ask{Doesn't binning lose precision?}{Very little: 255 thresholds per feature is far more than
+a tree needs, and the gain curve is smooth between bins. It also regularises a bit.}
+First idea: histograms.
+
+The old exact method sorts every feature's values at every node and evaluates every possible
+threshold: with 200 thousand applicants, that is expensive. LightGBM cuts each feature into
+at most 255 bins, once, before training, and stores each value as a one-byte bin number.
+
+Then, at a node, one pass over its applicants adds each gradient and hessian into its bin.
+\cue{top panel} Here is that histogram at the root of a tree, for the mean external score,
+computed on our data: the sum of gradients per bin. Orange bins have more defaulters than the
+current PD predicts: those are the low scores. \cue{bottom panel} Scanning left to right with
+running sums gives the gain of every threshold, and the best one is marked.
+
+And a neat trick: a child's histogram equals its parent's minus its sibling's. So LightGBM
+builds the histogram of the smaller child only and gets the other by subtraction.
+
+To be fair to XGBoost: its "hist" method, which we used, has since adopted the same idea. The
+bigger difference today is the shape of the trees.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{Idea 2: grow the tree leaf by leaf\tracker{3}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.5\textwidth}
+    \begin{tikzpicture}[n/.style={circle, fill=faint, inner sep=0pt, minimum size=3.2mm},
+        s/.style={circle, fill=accent, inner sep=0pt, minimum size=4.2mm, font=\tiny\bfseries, text=white},
+        e/.style={line width=0.5pt, color=faint}]
+      % depth-wise
+      \node[font=\scriptsize\bfseries] at (0,4mm) {Depth-wise (XGBoost)};
+      \node[s] (a) at (0,-2mm) {1};
+      \node[s] (b) at (-9mm,-12mm) {2}; \node[s] (c) at (9mm,-12mm) {3};
+      \node[n] (d) at (-13.5mm,-22mm) {}; \node[n] (e) at (-4.5mm,-22mm) {};
+      \node[n] (f) at (4.5mm,-22mm) {}; \node[n] (g) at (13.5mm,-22mm) {};
+      \foreach \p/\c in {a/b, a/c, b/d, b/e, c/f, c/g} \draw[e] (\p) -- (\c);
+      % leaf-wise
+      \begin{scope}[xshift=34mm]
+        \node[font=\scriptsize\bfseries] at (0,4mm) {Leaf-wise (LightGBM)};
+        \node[s] (a) at (0,-2mm) {1};
+        \node[n] (b) at (-9mm,-12mm) {}; \node[s] (c) at (9mm,-12mm) {2};
+        \node[n] (f) at (4.5mm,-22mm) {}; \node[s] (g) at (13.5mm,-22mm) {3};
+        \node[n] (h) at (9mm,-32mm) {}; \node[n] (i) at (18mm,-32mm) {};
+        \foreach \p/\c in {a/b, a/c, c/f, c/g, g/h, g/i} \draw[e] (\p) -- (\c);
+      \end{scope}
+    \end{tikzpicture}
+    \par\vspace{1mm}\scriptsize\muted{Three splits, four leaves each. Numbers: order of the splits.}
+    \column{0.46\textwidth}
+    \begin{itemize}\small
+      \item \textbf{Depth-wise}: split every leaf of a level, then go deeper. Balanced, but
+        spends splits on leaves that gain little
+      \item \textbf{Leaf-wise} (best-first): among all current leaves, split the one with the
+        largest gain. Same number of leaves, more loss removed
+      \item Stops at \texttt{num\_leaves} = 31; no depth limit, so branches can go deep
+      \item Guard: \texttt{min\_child\_samples} = 200 applicants per leaf
+    \end{itemize}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:45}
+\key{Leaf-wise growth spends every split where it removes the most loss, at the price of deep, uneven trees.}
+\ask{Is leaf-wise always better?}{It removes more loss per leaf, so it fits faster. On small
+data it overfits faster too: that is why the minimum leaf size and the number of leaves
+matter more in LightGBM than in XGBoost.}
+Second idea, and the real difference with XGBoost: the order in which a tree grows.
+
+\cue{left tree} XGBoost grows depth-wise: it splits every leaf of a level before going
+deeper. After three splits you have a balanced tree of four leaves. But some of those splits
+were made on leaves where little could be gained, just because they were on the current
+level.
+
+\cue{right tree} LightGBM grows leaf-wise, or best-first. At each step it looks at all current
+leaves and splits the one whose best split has the largest gain, wherever it is. After three
+splits you also have four leaves, but the tree is lopsided: the splits went where the loss
+was.
+
+For the same number of leaves, leaf-wise removes more loss. The price: since there is no
+depth limit by default, a branch can go very deep chasing a small group of applicants. That
+is how leaf-wise trees overfit, and why the two guards matter: at most 31 leaves, and at
+least 200 applicants in every leaf.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{What our 1,375 trees look like\tracker{3}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.55\textwidth}
+    \includegraphics[width=\linewidth]{lgb_depths}
+    \par\scriptsize\muted{Depth of every leaf of the trees kept by early stopping.}
+    \column{0.41\textwidth}
+    \small
+    \begin{tabularx}{\linewidth}{@{}Yrr@{}}
+      \toprule
+      & LightGBM & XGBoost \\
+      \midrule
+      leaves per tree & \R{s.lgb.mean_leaves} & \R{s.lgb.xgb_mean_leaves} \\
+      mean depth & \R{s.lgb.mean_depth} & \R{s.lgb.xgb_mean_depth} \\
+      deepest leaf & \R{s.lgb.max_depth} & \R{s.lgb.xgb_max_depth} \\
+      \bottomrule
+    \end{tabularx}
+    \par\vspace{2mm}
+    \begin{intuition}LightGBM's trees are smaller but deeper: a few long branches chase the
+    groups where the gain is, the rest stays shallow.\end{intuition}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:30}
+\key{Our LightGBM trees have slightly fewer leaves than XGBoost's, but half of them sit deeper than XGBoost can reach.}
+\ask{Doesn't a depth of over ten mean overfitting?}{Not by itself: every leaf still holds at
+least 200 applicants. A deep branch is a narrow but well-populated group of applicants.}
+This is measured on our own trained models, not a schematic.
+
+\cue{point at the figure} For every leaf of every tree kept by early stopping, the histogram
+counts its depth. XGBoost, in green, is depth-wise with a limit of six: \R{s.lgb.xgb_at_limit}
+of its leaves sit at depth six. Its trees are not full, though: a full tree of depth six has
+64 leaves, and ours average \R{s.lgb.xgb_mean_leaves}, because a split must leave a hessian
+of at least 30 on each side. LightGBM, in orange, spreads out: some leaves are shallow, and
+\R{s.lgb.beyond_limit} of them sit deeper than six, which XGBoost never allows.
+
+\cue{point at the table} Every LightGBM tree uses all its 31 leaves, a few fewer than XGBoost's
+average, yet its deepest branch goes down \R{s.lgb.max_depth} levels.
+
+That is the leaf-wise strategy made visible: the tree spends its leaves on long, narrow
+branches where the gain is, and leaves the rest of the population in a few shallow leaves.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{The other ideas of LightGBM, and which we used\tracker{4}}
+  \footnotesize\renewcommand{\arraystretch}{1.12}
+  \begin{tabularx}{\textwidth}{@{}lYl@{}}
+    \toprule
+    Idea & How it works & In our run \\
+    \midrule
+    \textbf{GOSS} & One-side sampling: keep the applicants with the largest $|g|$, sample the
+      rest and reweight them by $(1-a)/b$ & not used (plain gbdt) \\
+    \textbf{Bagging} & A fresh random 80\% of applicants for every tree & used \\
+    \textbf{Feature sampling} & A random half of the features for every tree & used \\
+    \textbf{EFB} & Exclusive feature bundling: features rarely non-zero together share one
+      histogram & library default \\
+    \textbf{Categories} & Sorted by $G/H$, then the best split into two groups (no one-hot) & used,
+      \R{s.cb.n_cat} features \\
+    \textbf{L1 on leaves} & $w^* = -\operatorname{sign}(G)\max(|G|-\alpha, 0)/(H+\lambda)$ &
+      $\alpha = 0.1$ \\
+    \bottomrule
+  \end{tabularx}
+  \begin{inproject}Categorical splits search many groupings: \texttt{ORGANIZATION\_TYPE}
+  (\R{s.cb.org_categories} values) ranks 2nd by gain in LightGBM, 7th in XGBoost. Flexible, and
+  a known overfitting risk.\end{inproject}
+\end{frame}
+
+\begin{script}{1:45}
+\key{LightGBM offers more speed tricks than we used; its categorical splits are powerful and risky.}
+\ask{Why not use GOSS for more speed?}{Our data fits in memory and trains in 18 minutes;
+sampling by gradient would add noise for little benefit. GOSS pays off at tens of millions
+of rows.}
+The paper has two more ideas, and the library several options. Here is what each does and
+whether we used it.
+
+\cue{first row} GOSS, gradient-based one-side sampling, is the first of the paper's two contributions: applicants
+with small gradients are already well predicted, so keep all the large-gradient ones, sample
+a fraction of the small ones, and reweight them so the sums stay unbiased. We did not use it;
+we used plain bagging instead, a fresh 80 percent of applicants per tree, and half of the
+features per tree.
+
+EFB bundles features that are almost never non-zero together, typically one-hot columns, so
+they share one histogram. It is on by default; our inputs are mostly dense, so it matters
+little here.
+
+Categories are split natively: LightGBM sorts the categories by G over H and finds the best
+split into two groups. That is powerful, and risky with many categories. \cue{point at the
+box} Our organisation type has \R{s.cb.org_categories} values, and it ranks second by gain in LightGBM, against
+seventh in XGBoost. Many possible groupings mean more chances to fit noise: something to
+watch.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{In our project}
+\begin{frame}{Settings, and what each one controls}
+  \footnotesize\renewcommand{\arraystretch}{1.18}
+  \begin{tabularx}{\textwidth}{@{}llY@{}}
+    \toprule
+    Setting & Ours & What it does \\
+    \midrule
+    \texttt{learning\_rate} & 0.02 & Smaller steps than XGBoost's 0.03, hence more trees
+      (\R{lightgbm.kept}) \\
+    \texttt{num\_leaves} & 31 & Leaves per tree; leaf-wise growth, no depth limit \\
+    \texttt{min\_child\_samples} & 200 & At least 200 applicants in every leaf: stable leaf
+      values, a brake on deep branches \\
+    \texttt{subsample}, \texttt{subsample\_freq} & 0.8, 1 & A new 80\% of applicants for every tree \\
+    \texttt{colsample\_bytree} & 0.5 & Half of the features for every tree \\
+    \texttt{reg\_alpha}, \texttt{reg\_lambda} & 0.1, 1 & L1 and L2 on the leaf values \\
+    \texttt{max\_bin} & 255 & Bins per feature (default) \\
+    Early stopping & 200 & On the validation log loss; no class weights \\
+    \bottomrule
+  \end{tabularx}
+  \par\vspace{1mm}\scriptsize\muted{One setting, from the top Kaggle solutions; not tuned.
+  LightGBM 4.7 defaults otherwise.}
+\end{frame}
+
+\begin{script}{1:30}
+\key{Two settings carry LightGBM's regularisation: the number of leaves and the minimum leaf size.}
+\ask{Why not limit the depth too?}{min\_child\_samples already does it indirectly: a branch
+cannot be deeper than the population allows when every leaf needs 200 applicants.}
+Our settings, read with what we now know.
+
+The learning rate is 0.02, lower than XGBoost's, so LightGBM needed more trees: 1,375. The
+number of leaves, 31, is the main complexity control in leaf-wise growth, and there is no
+depth limit.
+
+\cue{third row} The minimum of 200 applicants per leaf is the most important brake. In
+leaf-wise growth, it is what stops a branch from chasing a group of twenty applicants. It
+also makes each leaf value an average over enough people to be stable.
+
+Then the same randomness as XGBoost: a new 80 percent of applicants per tree, half of the
+features per tree. A small L1 and L2 penalty on leaf values. 255 bins per feature, the
+default. And the shared rules: early stopping on validation log loss after 200 trees without
+progress, no class weights.
+
+Like XGBoost, this is the configuration of the top Kaggle solutions, not tuned.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{Results}
+\begin{frame}{Training: three libraries, one curve shape}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.55\textwidth}
+    \includegraphics[width=\linewidth]{lgb_curves}
+    \par\scriptsize\muted{Validation log loss; dots: the trees kept. Cut at the top.}
+    \column{0.41\textwidth}
+    \small
+    \begin{tabular}{@{}lrr@{}}
+      \toprule
+      & s per tree & minutes \\
+      \midrule
+      LightGBM & \R{s.lightgbm.per_tree} & \R{lightgbm.minutes} \\
+      XGBoost & \R{s.xgboost.per_tree} & \R{xgboost.minutes} \\
+      CatBoost & \R{s.catboost.per_tree} & \R{catboost.minutes} \\
+      \bottomrule
+    \end{tabular}
+    \par\vspace{1mm}\scriptsize\muted{Wall time on a 4-core CPU, including the patience trees.
+    Not like for like: trees of 31 leaves against up to 64.}
+    \begin{intuition}Different speeds, same destination: all three reach about the same
+    validation loss.\end{intuition}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:30}
+\key{LightGBM learns more slowly per tree but each tree is cheap; all three end at the same loss.}
+\ask{So which library is fastest?}{Per tree, LightGBM here. In total minutes too, but the
+comparison is not clean: the trees differ in size and learning rate. On larger data the gap
+usually widens in LightGBM's favour.}
+\cue{point at the curves} Here are the validation curves of the three libraries on the same
+axes. LightGBM, in orange, descends more slowly because its learning rate is lower, and needs
+more trees, but it reaches the same floor as the others. The dots mark the trees kept by early
+stopping.
+
+\cue{point at the table} In time per tree, LightGBM is the fastest of the three on our data,
+roughly twice as fast as XGBoost. In total it trained in 18 minutes against 24 for XGBoost and
+35 for CatBoost.
+
+Be careful with this comparison: it is not like for like. LightGBM's trees have at most 31
+leaves while XGBoost's and CatBoost's can have 64, the learning rates differ, and the times
+include evaluating the validation set at every tree. The honest summary is: on a dataset of
+this size all three are practical, and they converge to the same quality.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{Results, and what the trees use}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.44\textwidth}
+    \small
+    \begin{tabularx}{\linewidth}{@{}Yr@{}}
+      \toprule
+      AUC & \R{lightgbm.auc} \\
+      \quad\muted{95\% interval} & \muted{\R{lightgbm.auc_ci}} \\
+      Gini \,/\, KS & \R{lightgbm.gini} \,/\, \R{lightgbm.ks} \\
+      Calibration error (ECE) & \R{lightgbm.ece} \\
+      Hosmer--Lemeshow $p$ & \R{lightgbm.hl_p} \\
+      Train $-$ valid AUC & \R{lightgbm.gap} \\
+      Weight in the blend & \R{weight.lightgbm} \\
+      \bottomrule
+    \end{tabularx}
+    \par\vspace{2mm}
+    \begin{inproject}Ties XGBoost, calibrated without any correction, and the largest
+    train $-$ valid gap of our models: leaf-wise trees fit their training data
+    hardest.\end{inproject}
+    \column{0.52\textwidth}
+    \includegraphics[width=\linewidth]{lgb_importance}
+    \par\scriptsize\muted{Share of total gain; the top 10 carry \R{s.lgb.top10}.}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:30}
+\key{Same accuracy as XGBoost, best calibration, and the strongest overfitting of the training set.}
+\ask{Is a 0.10 gap worrying?}{It is a warning, not a failure: early stopping chose the number
+of trees on validation, and validation and test agree. But it says this model would degrade
+fastest if the population drifted.}
+\cue{point at the table} On the test split LightGBM reaches an AUC of 0.792, tied with
+XGBoost within the noise. Its expected calibration error is among the lowest of our models,
+with no correction after training, and Hosmer-Lemeshow does not reject it.
+
+The number to remember is the train minus validation gap: about 0.10, the largest of all our
+models. On its training applicants LightGBM reaches an AUC near 0.89. That is the leaf-wise
+strategy again: it fits the training data hardest. Early stopping keeps the test performance
+intact, but it is a warning about robustness.
+
+\cue{point at the bars} Importance by gain: the mean external score first, then organisation
+type, the categorical feature we just discussed, then the other external scores, the annuity
+and credit ratios, and card use. Close to XGBoost's list, apart from the weight on the
+category.
+
+In the blend, LightGBM gets a weight of about 0.2, like each tree model.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{Verdict}
+\begin{frame}{Advantages and drawbacks}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.48\textwidth}
+    \begin{verdict}{Advantages}
+      \pro \textbf{Fast and light}: 1-byte bins, histogram subtraction, cheap trees
+        (\R{s.lightgbm.per_tree}\,s here)
+      \pro \textbf{Accurate}: ties XGBoost (\R{lightgbm.auc})
+      \pro \textbf{Efficient trees}: leaf-wise growth removes the most loss per leaf
+      \pro \textbf{Calibrated} with no correction (ECE \R{lightgbm.ece})
+      \pro \textbf{Scales}: GOSS and EFB for very large or sparse data; native categories and
+        missing values
+    \end{verdict}
+    \column{0.48\textwidth}
+    \begin{verdict}{Drawbacks}
+      \con \textbf{Overfits most}: train $-$ valid gap \R{lightgbm.gap}, deep uneven branches
+        (up to depth \R{s.lgb.max_depth})
+      \con \textbf{Sensitive settings}: \texttt{num\_leaves} and \texttt{min\_child\_samples}
+        must be balanced together
+      \con \textbf{Categorical splits can overfit} many-valued features
+      \con \textbf{Opaque}: \R{lightgbm.kept} trees; reasons only after the fact
+      \con \textbf{Step functions}, as every tree model
+    \end{verdict}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:30}
+\key{The fastest of the three at the same accuracy; the one that most needs its guards.}
+\ask{Which boosting library would you pick for production?}{On this data, any of the three:
+they tie. LightGBM for speed and memory, XGBoost for maturity, CatBoost for categories and
+robustness. In our project they are blended, so we keep all three.}
+The balance sheet for LightGBM.
+
+\cue{left column} It is fast and light: bins stored on one byte, histogram subtraction, and
+cheap leaf-wise trees. It is as accurate as XGBoost. Its trees spend their leaves efficiently.
+Its PDs are calibrated with no correction. And it scales: GOSS and feature bundling are
+there for very large or sparse data, and categories and missing values are native.
+
+\cue{right column} The costs mirror the strengths. It overfits its training data the most,
+with deep, uneven branches. Its two key settings, the number of leaves and the minimum leaf
+size, have to be balanced together, and the defaults are not safe on small data. Its native
+categorical splits can overfit many-valued features. And like every boosted model, it is
+opaque, and a step function.
+
+Next, CatBoost, which attacks precisely two of these weaknesses: categories, and overfitting.
+\end{script}
+
+\end{document}

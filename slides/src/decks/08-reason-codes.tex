@@ -1,0 +1,392 @@
+% Deck 8: reason codes from SHAP values (explain/shap_values.py, explain/reason_codes.py).
+\documentclass[aspectratio=169, 11pt, t]{beamer}
+\usepackage{theme}
+\deck{Reason codes}{neutral}
+\steps{Shapley, Per model, TabM, Reasons, Findings}
+
+\begin{document}
+\handbookcover{Why was this applicant refused?}
+
+% ----------------------------------------------------------------------------
+\titleframe{Explainable credit scoring \textperiodcentered\ deck 8 of 8 \textperiodcentered\ explanations}
+  {Why was this applicant refused?}{%
+  \begin{columns}[T, onlytextwidth]
+    \column{0.5\textwidth}\small
+    \textbf{In one sentence.} Split each applicant's log-odds of default into one contribution
+    per feature with SHAP values, group them into 16 business reasons, and report the four that
+    cost the most scorecard points.
+    \par\vspace{2mm}\muted{Lundberg and Lee, \emph{A unified approach to interpreting model
+    predictions}, NeurIPS 2017; Shapley, 1953.}
+    \column{0.46\textwidth}
+    \stat{\R{reasons.n}}{business reasons}\hfill\stat{4}{reasons per decision}\hfill
+    \stat{\R{reasons.stability}}{same first reason with new TabM references}
+  \end{columns}}
+
+\begin{script}{1:15}
+\key{Every decision of every model gets four reasons, in the same unit: scorecard points.}
+\ask{Why four reasons?}{It is the convention of US adverse-action notices: the official
+commentary of Regulation B notes that more than four reasons is not likely to be helpful to
+the applicant.}
+The last deck is about the "explainable" in the project's title.
+
+\cue{read the sentence} For every test applicant and every model, we split the log-odds of
+default into one contribution per feature. The tool is the SHAP value, which comes from a 1953
+result in game theory, the Shapley value. We then group the 179 features into 16 reasons a
+person understands, like "late or missed payments", and report the four that cost the
+applicant the most points on the scorecard's scale.
+
+The result is a file with, for each of the 46 thousand test applicants: the PD, the decision,
+and four reasons with their points. It is what an adverse-action letter would contain.
+
+Five steps: the Shapley idea, the method for each model, the special case of the neural
+network, grouping into reasons, and what the reasons tell us about the models.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{How it works}
+\begin{frame}{Shapley values: a fair split of the prediction\tracker{1}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.5\textwidth}
+    \footnotesize\textbf{Toy example}: points of risk above the average applicant, when the model
+    knows\par\vspace{0.6mm}
+    \begin{tabular}{@{}lr@{}}
+      \toprule
+      nothing & 0 \\
+      only the external scores (S) & 6 \\
+      only the late payments (L) & 2 \\
+      both & 10 \\
+      \bottomrule
+    \end{tabular}
+    \par\vspace{1mm}
+    Average the marginal gain over both orders:\par
+    $\phi_S = \frac12\big[(6 - 0) + (10 - 2)\big] = 7$\par
+    $\phi_L = \frac12\big[(2 - 0) + (10 - 6)\big] = 3$ \qquad $7 + 3 = 10$
+    \column{0.46\textwidth}
+    \begin{keybox}
+      $\displaystyle \phi_j = \sum_{S \subseteq N\setminus\{j\}} \omega_S
+      \big[v(S\cup\{j\}) - v(S)\big]$\\[1.5mm]
+      $\displaystyle \omega_S = \frac{|S|!\,(n-|S|-1)!}{n!}$
+    \end{keybox}
+    \begin{itemize}\footnotesize
+      \item \textbf{Efficiency}: the $\phi_j$ add up to prediction $-$ average
+      \item \textbf{Symmetry}: interchangeable features get equal shares
+      \item \textbf{Dummy}: an unused feature gets 0
+      \item \textbf{Linearity}: the values of a sum of models are the sum of their values
+    \end{itemize}
+  \end{columns}
+\end{frame}
+
+\begin{script}{2:00}
+\key{A Shapley value is a feature's average marginal contribution over every order of revealing the features.}
+\ask{What is v of S for a model?}{The model's expected log-odds when only the features in S are
+known, the others averaged over a background of applicants. Different SHAP methods differ
+mainly in how they compute that expectation.}
+The question is how to share one prediction fairly among the features, when features interact.
+
+\cue{point at the toy table} A toy example. Knowing only the external scores, a model adds six
+points of risk above average. Knowing only the late payments, two. Knowing both, ten: more than
+six plus two, because they compound. So how much is due to each?
+
+Shapley's answer: reveal the features in every possible order and average each feature's
+marginal gain. If the scores come first, they add six, then the late payments add four. If the
+late payments come first, they add two, then the scores add eight. On average, seven for the
+scores and three for the late payments. Seven plus three is ten: nothing is lost.
+
+\cue{point at the formula} The general formula averages over all subsets, with these weights.
+Shapley proved it is the only split with four properties: the shares add up to the
+prediction, equal features get equal shares, an unused feature gets zero, and shares of a sum
+of models are the sums of shares. Remember the last one: it is how we explain the blend.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{The right method for each model\tracker{2}}
+  \footnotesize\renewcommand{\arraystretch}{1.1}
+  \begin{tabularx}{\textwidth}{@{}lYll@{}}
+    \toprule
+    Model & Method & Values & Additivity check \\
+    \midrule
+    Three boosters & TreeSHAP, built into each library: $O(TLD^2)$ per applicant & exact &
+      within \R{reasons.exact_error} \\
+    EBM & Its own terms, centred; a pair's term split equally between its features &
+      exact\textsuperscript{*} & within \R{reasons.exact_error} \\
+    Scorecard & $\beta_j\,(\text{WoE}_j - \overline{\text{WoE}}_j)$ & exact & within
+      \R{reasons.exact_error} \\
+    TabM & Integrated gradients from \R{reasons.references} references & estimate &
+      \R{reasons.tabm_error} points on average \\
+    Blend & $\sum_m w_m\,\phi^{(m)}$, by linearity & exact given the parts &
+      \R{reasons.blend_error} points on average \\
+    \bottomrule
+  \end{tabularx}
+  \par\vspace{0.5mm}\scriptsize\muted{* For single terms; a pair's equal split is exact when its
+  term averages zero along each feature, as the EBM's nearly do. Checks in log-odds unless
+  stated.}
+  \par\vspace{1.5mm}\normalsize
+  \begin{inproject}All six are centred on the same \R{reasons.background} training applicants.
+  Check: base $+$ contributions $=$ the model's own log-odds, for every test applicant.\end{inproject}
+\end{frame}
+
+\begin{script}{2:00}
+\key{The trees and the scorecard get exact Shapley values, the EBM nearly; TabM gets a checked estimate; the blend follows by linearity.}
+\ask{Why not use one generic SHAP method for all?}{Generic methods, like Kernel SHAP, sample
+and are approximate and slow on 46 thousand applicants. When a model's structure allows an
+exact method, we use it.}
+Computing Shapley values naively means evaluating the model on every subset of 179 features,
+which is impossible. But each of our models has structure we can exploit.
+
+\cue{first row} For tree ensembles, TreeSHAP computes exact Shapley values by walking each
+tree's paths, in time polynomial in the number of trees, leaves and depth. All three libraries
+have it built in.
+
+\cue{EBM and scorecard rows} For additive models it is even simpler: in a sum of
+one-dimensional terms, each feature's Shapley value is its own term, centred. For the EBM, a
+pair's term is split equally between its two features, which is exact when the term averages
+zero along each feature, as the EBM's nearly do. For the scorecard, it is the
+coefficient times the bin's WoE minus the average WoE.
+
+\cue{TabM row} The neural network has no such structure: we estimate, on the next slide.
+\cue{last row} And the blend is linear, so its values are the weighted sum.
+
+Every model is measured from the same average applicant, \R{reasons.background} training
+applicants, and we check additivity for every test applicant: the contributions must give back
+the model's own log-odds. The exact methods match within \R{reasons.exact_error} in log-odds.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{TabM: integrated gradients\tracker{3}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.5\textwidth}
+    \begin{keybox}
+      $\displaystyle \text{IG}_j(x) = (x_j - x'_j)\int_0^1
+      \frac{\partial F\big(x' + \alpha(x - x')\big)}{\partial x_j}\,d\alpha$
+    \end{keybox}
+    \begin{itemize}\small
+      \item Walk from a reference applicant $x'$ to $x$; add up gradient $\times$ step
+      \item Completeness: $\sum_j \text{IG}_j = F(x) - F(x')$
+      \item \R{reasons.steps} midpoints per path, from \R{reasons.references} references, one
+        per sixteenth of TabM's risk; averaged, they estimate SHAP values (expected gradients)
+      \item One-hot columns summed back to their feature; a missing flag shared by its block
+    \end{itemize}
+    \column{0.46\textwidth}
+    \includegraphics[width=\linewidth]{rc_path}
+    \par\scriptsize\muted{TabM's log-odds on the straight path from a mid-risk reference
+    (\R{s.rc.path_start}) to applicant \R{example.id} (\R{s.rc.path_end}). Dots: the 8 points
+    where gradients are taken.}
+  \end{columns}
+\end{frame}
+
+\begin{script}{2:00}
+\key{For the network, walk from a reference applicant to the real one and add up gradient times step.}
+\ask{Why 16 stratified references and not random ones?}{With 16 random applicants, their
+average could be riskier or safer than the real average by chance, and every explanation would
+start from the wrong place. One per slice of risk fixes that: when we redraw them, the blend's
+first reason stays the same for \R{reasons.stability} of applicants.}
+A neural network is differentiable, so we use its gradients. The method is integrated
+gradients, from Google in 2017.
+
+\cue{point at the figure} Take a reference applicant, and draw a straight line, in input space,
+to the applicant we want to explain. The curve shows TabM's log-odds along that line, for our
+example applicant: it starts at the reference's log-odds and ends at the applicant's. At each
+point of the path, the gradient says how much each input is pushing the log-odds. Gradient
+times the step, summed along the path, gives each input's share of the change, and by
+construction the shares add up exactly to the difference: that is completeness.
+
+We approximate the integral with eight midpoints, the dots. And we repeat from sixteen
+references, one per sixteenth of TabM's risk distribution, and average: that estimates Shapley
+values against the population, a method called expected gradients.
+
+Finally the network's inputs are mapped back to features. The contributions miss TabM's
+log-odds by \R{reasons.tabm_error} scorecard points on average: the error of an eight-point
+integral.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{From 179 features to 16 reasons, in points\tracker{4}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.5\textwidth}
+    \footnotesize
+    \begin{tabular}{@{}ll@{}}
+      External credit scores & Credit history \\
+      Late or missed payments & Employment \\
+      Debt and income & Age \\
+      Credit card use & Family situation \\
+      Loan applied for & Education \\
+      Recent demand for credit & Home, car and region \\
+      Past refusals & Social circle \\
+      Price of past loans & Application details \\
+    \end{tabular}
+    \par\vspace{1.5mm}\scriptsize\muted{Every feature belongs to exactly one reason (checked by a
+    test); a reason's value is the sum of its features'.}
+    \column{0.46\textwidth}
+    \begin{enumerate}\small
+      \item Sum the SHAP values of each reason's features
+      \item Convert to points: $\times\,\R{s.sc.factor}$ (20 points double the odds)
+      \item Keep the reasons that \emph{raise} the PD, largest first
+      \item Report the top four with their points
+    \end{enumerate}
+    \begin{intuition}Correlated features, like the three external scores and their mean, split
+    the credit between them; summing them into one reason makes the answer stable and
+    readable.\end{intuition}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:30}
+\key{Features are grouped into 16 reasons a person understands, and expressed in scorecard points.}
+\ask{Why group features at all?}{Because 179 features include many near-duplicates. Their
+individual Shapley values split credit somewhat arbitrarily between them, but their sum is
+stable, and "late or missed payments" means something to an applicant; a feature code does
+not.}
+A Shapley value per feature is not yet a reason code. An applicant cannot do anything with
+"INST underscore DAYS underscore LATE underscore MAX".
+
+\cue{point at the list} So every feature is assigned to exactly one of 16 reasons, by name
+patterns, and a unit test checks that no feature is left out or counted twice. A reason's
+contribution is the sum of its features' contributions, which is valid because Shapley values
+add up.
+
+Grouping also solves a technical problem. Correlated features, like the three external scores
+and their mean, share credit among themselves in ways that depend on the method. Their sum is
+much more stable.
+
+\cue{point at the steps} Then we convert log-odds into scorecard points, multiplying by 28.85,
+so that every model speaks the same unit. We keep only reasons that raise the PD, since those
+are the reasons for a refusal, and report the four largest.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{Findings}
+\begin{frame}{One applicant, three models\tracker{4}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.52\textwidth}
+    \includegraphics[width=\linewidth]{rc_applicant}
+    \par\scriptsize\muted{The blend, applicant \R{example.id}, in points from the base (a PD of
+    \R{s.rc.base_pd}). Dark bars: the four reasons given.}
+    \column{0.44\textwidth}
+    \tiny\setlength{\tabcolsep}{2.5pt}
+    \begin{tabularx}{\linewidth}{@{}rYYY@{}}
+      \toprule
+      & Scorecard & EBM & Blend \\
+      \midrule
+      \ExampleRows
+      \bottomrule
+    \end{tabularx}
+    \par\vspace{1mm}\scriptsize PD: scorecard \R{example.scorecard.pd}, EBM \R{example.ebm.pd},
+    blend \R{example.blend.pd}. In brackets: points lost against the average applicant.
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:45}
+\key{The models share most reasons but not the first: each explanation is true of its own model.}
+\ask{Which explanation is "true"?}{Each is true of its own model. They differ because the
+models weigh the same facts differently: here the scorecard leans on the external scores, read
+through five characteristics, while the EBM and the blend find more in the credit history.}
+Here is the applicant we followed through the series.
+
+\cue{point at the bars} For the blend, each bar is one of the 16 reasons, in scorecard points.
+Bars to the right raise the PD. The dark ones are the four reasons the letter would give. All
+the bars together add up to the distance between this applicant's log-odds and the base, the
+mean log-odds of the background applicants. Careful: that base is a PD of
+\R{s.rc.base_pd}, below the \R{data.default_rate} default rate, because the mean of the
+log-odds is lower than the log-odds of the mean PD.
+
+\cue{point at the table} Now the four reasons of our three main models, side by side. They
+largely agree: credit card use, employment and credit history appear in all three. But not on
+the first reason. The scorecard blames the external credit scores; the EBM and the blend blame
+the credit history, and do not even list the external scores among their four.
+
+That is the right way to read reason codes: they describe a model, not the applicant's
+"true" fault. When the readable model and the accurate model give the same main reason, the
+decision is easier to defend; when they differ, as here, it is worth a human look.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{What the reasons say about the models\tracker{5}}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.55\textwidth}
+    \includegraphics[width=\linewidth]{rc_first}
+    \par\scriptsize\muted{Test applicants refused at \R{approval.rate} approval.}
+    \column{0.41\textwidth}
+    \begin{itemize}\small
+      \item \textbf{External scores} head \R{reasons.first.blend} of the blend's refusals,
+        \R{reasons.first.scorecard} of the scorecard's
+      \item \textbf{Debt and income}: \R{reasons.second.blend} for the blend,
+        \R{reasons.second.scorecard} for the scorecard
+      \item EBM and blend: same first reason for \R{agree.ebm.first} of shared refusals
+      \item \textbf{Age} among the four reasons: \R{sensitive.blend.age} (blend),
+        \R{sensitive.ebm.age} (EBM), \R{sensitive.scorecard.age} (scorecard)
+    \end{itemize}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:45}
+\key{Reasons expose what each model relies on, including where it uses sensitive information.}
+\ask{Is using age illegal?}{Not necessarily: US rules allow age in a statistically sound system
+if it does not count against older applicants, and the EU treats age as a protected ground.
+It must be justified or removed before use, which the fairness analysis will inform.}
+Across all refused test applicants, the reasons tell us how each model thinks.
+
+\cue{point at the bars} The external credit scores are the first reason for most refusals in
+every model: \R{reasons.first.blend} of the blend's refusals, and \R{reasons.first.scorecard}
+of the scorecard's, \R{reasons.card_heaviest} of whose \R{scorecard.characteristics}
+characteristics are built from them, including the strongest. The second reason, debt and
+income, heads \R{reasons.second.blend} of the blend's refusals and \R{reasons.second.scorecard}
+of the scorecard's, since nothing on the card measures it.
+
+The EBM and the blend agree: when both refuse an applicant, they give the same first reason in
+\R{agree.ebm.first} of cases. The EBM's readable account and the blend's tell the same story.
+
+\cue{last bullet} And the reasons raise a flag. Age appears among the four reasons for
+\R{sensitive.blend.age} of the blend's refusals and \R{sensitive.ebm.age} of the EBM's, family
+situation for \R{sensitive.blend.family} and \R{sensitive.ebm.family}. The scorecard uses
+neither: the sign check removed age, and family situation was too weak to make the cut. Both are sensitive under anti-discrimination law,
+so this must be reviewed before deployment. The reason codes did their job here: they made it
+visible.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{Verdict}
+\begin{frame}{Advantages and limits}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.48\textwidth}
+    \begin{verdict}{Advantages}
+      \pro \textbf{One unit for every model}: scorecard points, adding up to the log-odds
+      \pro \textbf{Checked}: exact for trees and scorecard, near-exact for the EBM, TabM within
+        \R{reasons.tabm_error} points
+      \pro \textbf{Axiomatic}: efficiency, symmetry, dummy, linearity; the blend by linearity
+      \pro \textbf{Readable}: 16 business reasons, four per decision
+      \pro \textbf{An audit tool}: found the EBM's flaw; shows where age is used
+    \end{verdict}
+    \column{0.48\textwidth}
+    \begin{verdict}{Limits}
+      \con \textbf{Describe the model, not causes}, and not what to change to be approved
+      \con \textbf{Depend on the reference}: the \R{reasons.background} background applicants
+      \con \textbf{Correlated features share credit} arbitrarily; grouping only mitigates it
+      \con \textbf{Cost}: \R{s.rc.tabm_seconds} minutes for TabM on the test split
+      \con \textbf{After the fact} for trees and blend: an account of rules nobody can read
+    \end{verdict}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:30}
+\key{SHAP reason codes make every model explainable in one unit, but they explain the model, not the world.}
+\ask{What would you add next?}{Counterfactual explanations, "what would have to change for
+approval", and a fairness analysis by age band and gender, using the columns we kept out of
+the models.}
+To close the series, the balance sheet of the reason codes themselves.
+
+\cue{left column} They give every model one unit, scorecard points, and they add up exactly to
+the log-odds. The trees and the scorecard get exact values, the EBM nearly, and the estimate
+for the network is checked. They rest on axioms, which is what lets us explain the blend by linearity. They are
+readable, 16 reasons and four per decision. And they are an audit tool: they found the EBM's
+flaw and showed where age is used.
+
+\cue{right column} Their limits must be stated just as clearly. They describe how a model uses
+its inputs, not what causes default, and they do not tell an applicant what to change. They
+depend on the reference population. Correlated features share credit in ways that are partly
+arbitrary; grouping only mitigates it. They cost computation. And for the trees and the blend
+they are an account, after the fact, of rules nobody can read, which is why the EBM's exact
+reasons remain the stronger guarantee.
+
+Thank you. Questions are welcome.
+\end{script}
+
+\end{document}

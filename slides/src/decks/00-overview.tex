@@ -1,0 +1,352 @@
+% Deck 0: the problem, the data and the yardsticks shared by every algorithm deck.
+\documentclass[aspectratio=169, 11pt, t]{beamer}
+\usepackage{theme}
+\deck{Series overview}{neutral}
+
+\begin{document}
+\handbookcover{The problem, the data, and how we judge the models}
+
+% ----------------------------------------------------------------------------
+\titleframe{Explainable credit scoring \textperiodcentered\ deck 0 of 8}
+  {From a loan application to a decision, and its reasons}{%
+  \begin{columns}[T, onlytextwidth]
+    \column{0.47\textwidth}\small
+    One question, seven models: \emph{will this applicant repay?} Each deck opens one
+    algorithm: the intuition, the mechanics step by step, our settings, our results, and its
+    advantages and drawbacks.
+    \column{0.47\textwidth}\scriptsize
+    \begin{tabular}{@{}l@{\hspace{2mm}}l@{\hspace{5mm}}l@{\hspace{2mm}}l@{}}
+      \textcolor{scorecard}{\rule{2mm}{2mm}} & 1 Scorecard & \textcolor{ebm}{\rule{2mm}{2mm}} & 5 EBM \\[0.8mm]
+      \textcolor{xgboost}{\rule{2mm}{2mm}} & 2 XGBoost & \textcolor{tabm}{\rule{2mm}{2mm}} & 6 TabM \\[0.8mm]
+      \textcolor{lightgbm}{\rule{2mm}{2mm}} & 3 LightGBM & \textcolor{blend}{\rule{2mm}{2mm}} & 7 Blend \\[0.8mm]
+      \textcolor{catboost}{\rule{2mm}{2mm}} & 4 CatBoost & \textcolor{ink}{\rule{2mm}{2mm}} & 8 Reason codes \\
+    \end{tabular}
+  \end{columns}}
+
+\begin{script}{1:30}
+\key{Seven models answer one question; each deck explains one of them the same way.}
+\ask{Why seven models and not one?}{Because the readable models and the accurate ones are
+not the same, and the point of the project is to measure that trade-off, then shrink it.}
+Good morning everyone. This series walks through the seven models of our credit scoring
+project, one algorithm per deck, plus one deck on how we explain each decision.
+
+All seven answer the same question: given a loan application, how likely is it that the
+applicant runs into payment difficulties? The answer is a probability of default, a PD.
+
+\cue{point at the list} We start with the scorecard, the logistic regression banks have used
+for decades, because it is our benchmark for readability. Then three gradient-boosting
+libraries: XGBoost, LightGBM and CatBoost. Then the Explainable Boosting Machine, which tries
+to be as readable as the scorecard and as accurate as the trees. Then TabM, a neural network
+from a 2025 paper. Then the blend that combines them all, and finally the reason codes.
+
+Every deck follows the same path: the intuition first, then the mechanics step by step with
+the maths, then our settings, our results, and an honest list of advantages and drawbacks.
+This first deck sets the common ground: the data, and how we judge a model.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{The problem}
+\begin{frame}{What every model has to produce}
+  \vspace{2mm}
+  \begin{center}
+  \begin{tikzpicture}[box/.style={draw=rule, fill=white, rounded corners=1mm, minimum height=14mm,
+      text width=21mm, align=center, font=\footnotesize, line width=0.4pt},
+      arr/.style={-{Stealth[length=2mm]}, line width=0.8pt, color=faint}]
+    \node[box] (a) {\textbf{Application}\\[0.5mm] \R{data.inputs} inputs per applicant};
+    \node[box, right=5mm of a] (m) {\textbf{Model}\\[0.5mm] one of the seven};
+    \node[box, right=5mm of m, fill=paper] (p) {\textbf{PD}\\[0.5mm] probability of default};
+    \node[box, right=5mm of p] (d) {\textbf{Decision}\\[0.5mm] approve the \R{approval.rate} lowest PDs};
+    \node[box, right=5mm of d] (r) {\textbf{Reasons}\\[0.5mm] the four that cost the most};
+    \foreach \x/\y in {a/m, m/p, p/d, d/r} \draw[arr] (\x) -- (\y);
+  \end{tikzpicture}
+  \end{center}
+  \vspace{2mm}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.31\textwidth}
+    \textbf{A probability, not a label.} The PD prices the loan and sets the cut-off, so it
+    must be \emph{calibrated}: of applicants given 10\%, about 10\% must default.
+    \column{0.31\textwidth}
+    \textbf{A ranking.} The decision approves applicants from the lowest PD up; a model that
+    ranks better approves fewer future defaulters for the same volume.
+    \column{0.31\textwidth}
+    \textbf{Reasons.} A refused applicant is owed the main reasons. Credit scoring is a
+    high-risk use under the EU AI Act (Annex III).
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:45}
+\key{A model must rank well, give calibrated PDs, and come with reasons.}
+\ask{Why approve a fixed 80\%?}{It compares models at the same lending volume. The bank's real
+cut-off would come from pricing and risk appetite; 80\% is a fixed point for comparison.}
+Here is the whole chain in one line. \cue{follow the arrows} An application comes in with
+179 inputs that we built from the applicant's file and credit history. A model turns them
+into a PD. The PD drives a decision: in our comparisons, we approve the 80 percent of
+applicants with the lowest PDs. And every decision comes with its reasons.
+
+That gives three requirements, and they are different. First, ranking: approving from the
+lowest PD up, a better-ranking model lets fewer future defaulters through for the same
+volume. Second, calibration: the PD is used as a number, to price and to provision, so a PD
+of 10 percent must mean that about one applicant in ten defaults. A model can rank perfectly
+and still be badly calibrated. Third, reasons: an applicant who is refused is owed the main
+reasons, and the EU AI Act classes creditworthiness assessment as high-risk.
+
+Keep these three in mind: each algorithm trades them off differently.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{The data}
+\begin{frame}{The data: Home Credit Default Risk (Kaggle)}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.5\textwidth}
+    \begin{itemize}\small
+      \item \textbf{\R{s.ov.applications}} labelled loan applications; \textbf{\R{data.default_rate}} default
+      \item Outcome: late by more than $X$ days on one of the first $Y$ instalments ($X$, $Y$
+        undisclosed); not the regulatory 90 days past due
+      \item Seven tables aggregated to \textbf{one row per applicant}: \R{data.inputs} inputs
+      \item Affordability, debt left, card use, late payments, recent credit demand, past
+        refusals, three external scores
+      \item \textbf{Never a model input}: gender, weekday and hour of application (kept for the
+        fairness check)
+    \end{itemize}
+    \column{0.45\textwidth}
+    \vspace{1mm}
+    \begin{tikzpicture}[t/.style={draw=rule, fill=white, rounded corners=0.8mm, font=\scriptsize,
+        minimum width=27mm, minimum height=5.2mm, line width=0.4pt},
+        arr/.style={-{Stealth[length=1.6mm]}, color=faint, line width=0.6pt}]
+      \node[t, fill=paper] (app) at (0,0) {\textbf{application}};
+      \foreach \name [count=\i] in {bureau, bureau balance, previous applications, instalments,
+          point-of-sale balance, card balance}
+        \node[t] (h\i) at (0,-\i*6.6mm-2mm) {\name};
+      \node[draw=accent, fill=white, rounded corners=0.8mm, font=\scriptsize, align=center,
+        text width=19mm, minimum height=16mm, line width=0.6pt] (row) at (37mm,-23mm)
+        {\textbf{one row per applicant}\\[0.6mm] \R{data.inputs} inputs};
+      \foreach \i in {1,...,6} \draw[arr] (h\i.east) -- (row.west);
+      \draw[arr] (app.east) -- (row.west);
+    \end{tikzpicture}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:45}
+\key{307,511 applicants, 8\% default, seven tables flattened into 179 inputs per applicant.}
+\ask{Is it real bank data?}{Yes, released by Home Credit for a Kaggle competition in 2018,
+anonymised. The default definition is the lender's own, not the regulatory one.}
+The data is the Home Credit Default Risk competition from Kaggle: just over 300 thousand
+labelled applications, with a default rate of 8.1 percent. So the classes are imbalanced:
+about one applicant in twelve defaults.
+
+One detail matters for interpretation. The label is "payment difficulties": a payment more
+than X days late on one of the first Y instalments, and Home Credit never disclosed X and Y.
+It is not the 90-days-past-due default of the regulation, so our PDs are PDs of payment
+difficulties.
+
+\cue{point at the diagram} The raw data is relational: one application table, and six
+tables of history, from the credit bureau, from previous applications, instalments, and
+balances. Models need one row per applicant, so the feature engineering steps aggregate each
+history table: how many late payments, how recent, how much debt is left, how often the
+applicant was refused. That gives 179 inputs.
+
+Three columns are deliberately never shown to any model: gender, and the weekday and hour of
+the application. They are not defensible reasons to refuse credit. We keep them only to test
+fairness later.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{The yardsticks}
+\begin{frame}{Probability, odds, log-odds: the scale every model works on}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.47\textwidth}
+    \begin{keybox}
+      $\displaystyle \text{odds} = \frac{p}{1-p} \qquad \text{log-odds} = \ln\frac{p}{1-p}$\\[1.5mm]
+      $\displaystyle p = \frac{1}{1+e^{-\text{log-odds}}}$
+    \end{keybox}
+    \begin{itemize}\small
+      \item Log-odds span $-\infty$ to $+\infty$: contributions \textbf{add} freely; the
+        sigmoid maps the sum back to a PD
+      \item $+0.69$ in log-odds doubles the odds; on our card, \textbf{20 points} double the
+        odds of repaying
+    \end{itemize}
+    \column{0.48\textwidth}
+    \begin{tikzpicture}
+      \begin{axis}[width=67mm, height=46mm, xmin=-6, xmax=4, ymin=0, ymax=1,
+          axis lines=left, axis line style={color=faint}, tick style={draw=none},
+          tick label style={font=\scriptsize, color=muted}, label style={font=\scriptsize, color=muted},
+          xlabel={log-odds of default}, ylabel={PD}, ytick={0,0.25,0.5,0.75,1},
+          yticklabels={0\%,25\%,50\%,75\%,100\%}, grid=major, grid style={color=rule, line width=0.3pt}]
+        \addplot[domain=-6:4, samples=120, line width=1.4pt, color=ink] {1/(1+exp(-x))};
+        \addplot[only marks, mark=*, mark size=2.2pt, color=accent] coordinates {(-2.43, 0.081)};
+        \draw[color=muted, line width=0.4pt] (axis cs:-2.43,0.081) -- (axis cs:-3.6,0.4);
+        \node[font=\scriptsize, anchor=south, align=center, fill=white, inner sep=1pt] at (axis cs:-3.6,0.4)
+          {average applicant\\PD \R{data.default_rate}\\log-odds \R{s.ov.base_log_odds}};
+      \end{axis}
+    \end{tikzpicture}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:45}
+\key{Models add contributions in log-odds; the sigmoid turns the sum into a PD.}
+\ask{Why not model the probability directly?}{A probability is bounded, so contributions
+cannot simply add up. In log-odds they can, and the logistic loss is the natural loss there.}
+One piece of maths is shared by every deck, so let us fix it now. A probability p has odds,
+p over one minus p, and log-odds, the logarithm of the odds. \cue{point at the curve} The
+sigmoid maps log-odds back to a probability.
+
+Why do all our models work in log-odds? Because log-odds are unbounded. A model can add a
+contribution for each feature, positive or negative, and whatever the sum, the sigmoid turns
+it into a valid probability. The scorecard, the boosted trees, the EBM, the neural network:
+each one is, at the end, a sum in log-odds passed through this curve. That is also what will
+make the explanations add up, in the last deck.
+
+Two reference points. The average applicant has a PD of 8.1 percent, which is a log-odds of
+minus 2.43: the dot on the curve. And adding 0.69 in log-odds, the logarithm of two, doubles
+the odds. Our scorecard is scaled so that 20 points double the odds of repaying: we will
+express every model's reasons in those points, so they are comparable.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{How we judge a model}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.52\textwidth}
+    \footnotesize
+    \renewcommand{\arraystretch}{1.12}
+    \begin{tabularx}{\linewidth}{@{}lY@{}}
+      \toprule
+      \textbf{AUC} & Chance that a random defaulter gets a higher PD than a random repayer
+        (0.5: chance; 1: perfect) \\
+      \textbf{Gini} & $2\,\text{AUC} - 1$, the banking convention \\
+      \textbf{KS} & Largest gap between the PD distributions of defaulters and repayers \\
+      \textbf{Log loss} & $-\frac{1}{n}\sum [y\ln p + (1-y)\ln(1-p)]$: a proper scoring rule,
+        rewards honest PDs. Drives early stopping \\
+      \textbf{ECE} & Mean gap between predicted and observed default rates over the ten deciles
+        of PD (calibration) \\
+      \textbf{Bad rate} & Default rate among the approved, at \R{approval.rate} approval \\
+      \bottomrule
+    \end{tabularx}
+    \column{0.44\textwidth}
+    \includegraphics[width=\linewidth]{ov_pd}
+    \par\scriptsize\muted{The blend's PDs on the test split. Ranking is the gap between the two
+    curves; the cut-off approves \R{approval.rate} of applicants.}
+  \end{columns}
+\end{frame}
+
+\begin{script}{2:00}
+\key{AUC measures ranking, log loss and ECE measure the PD itself, the bad rate measures the decision.}
+\ask{Why early-stop on log loss and not on AUC?}{AUC ignores the PD's scale: a model can keep
+improving its ranking while its PDs drift away from the truth. Log loss penalises both.}
+These are the yardsticks used in every deck.
+
+AUC is the main ranking measure. Its cleanest definition: take one defaulter and one repayer
+at random; the AUC is the probability that the model gives the defaulter the higher PD. 0.5
+is a coin toss. Banks often quote the Gini, which is just two AUC minus one. KS is the largest
+gap between the two PD distributions.
+
+\cue{point at the figure} The figure shows what ranking means on our test set: the PDs of
+applicants who repaid, in grey, and of those who defaulted, in black. The more the two
+curves separate, the higher the AUC. The vertical line is the cut-off when we approve 80
+percent.
+
+Ranking is not enough, because the PD is used as a number. Log loss scores the probability
+itself, and it is a proper scoring rule: you minimise it only by reporting your true belief.
+That is why every model is early-stopped on log loss. ECE checks calibration directly: by
+decile of PD, does the predicted rate match the observed rate?
+
+Finally the business measure: among approved applicants, how many default.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\begin{frame}{The protocol: the test split is opened once}
+  \vspace{1mm}
+  \begin{tikzpicture}
+    \fill[accent!75] (0,0) rectangle (98mm,6mm);
+    \fill[accent!35] (98mm,0) rectangle (119mm,6mm);
+    \fill[accent!12] (119mm,0) rectangle (140mm,6mm);
+    \node[font=\scriptsize\bfseries, text=white] at (49mm,3mm) {train \R{data.train} (70\%)};
+    \node[font=\scriptsize\bfseries] at (108.5mm,3mm) {valid \R{data.valid}};
+    \node[font=\scriptsize\bfseries] at (129.5mm,3mm) {test \R{data.test}};
+  \end{tikzpicture}
+  \par\vspace{3mm}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.31\textwidth}
+    \textbf{Train}\par\small Fits every model: bins, trees, curves, weights of the network.
+    \column{0.31\textwidth}
+    \textbf{Validation}\par\small Every choice: early stopping, the blend's weights, which
+    features to keep. Slightly optimistic for that reason.
+    \column{0.31\textwidth}
+    \textbf{Test}\par\small Scored once, for the reported figures. Never used to choose.
+  \end{columns}
+  \vspace{3mm}
+  \begin{inproject}[Shared rules] Random split, stratified on the outcome (\R{data.default_rate}
+  default in each). No class weights: re-weighting the defaulters would inflate every PD.
+  Early stopping on the validation log loss. Intervals: \R{bootstrap.resamples} bootstrap
+  resamples of the test split, the same for every model, so differences are paired.
+  \end{inproject}
+\end{frame}
+
+\begin{script}{1:45}
+\key{Choices are made on validation; the test split only reports.}
+\ask{Why no class weights, with only 8\% defaults?}{Weights help some models find the rare
+class, but they shift every PD upwards. Boosting finds the defaulters without them, and our
+PDs stay calibrated with no correction afterwards.}
+Now the rules of the game, identical for all seven models.
+
+\cue{point at the bar} The applicants are split at random into three parts: 70 percent to
+train, 15 to validate, 15 to test, stratified so that each part keeps the 8.1 percent
+default rate.
+
+Training data fits the models. Validation data makes every choice: when to stop adding
+trees, how to weight the models in the blend, which features to keep. Because we chose on
+it, validation scores are slightly optimistic. The test split is scored once, at the end,
+and informs no choice: it is our unbiased estimate.
+
+Three more rules. No class weights: they would help find defaulters but inflate every PD,
+and we want calibrated PDs straight out of the model. Early stopping on log loss, for the
+reason we just saw. And confidence intervals by bootstrap: we resample the test split a
+thousand times, the same resamples for every model, so when we compare two models the
+noise is shared and the difference is measured precisely.
+
+One limit: the split is random, not over time, because the data has no dates.
+\end{script}
+
+% ----------------------------------------------------------------------------
+\phase{Results at a glance}
+\begin{frame}{Seven models, one leaderboard}
+  \begin{columns}[T, onlytextwidth]
+    \column{0.55\textwidth}
+    \includegraphics[width=\linewidth]{ov_auc}
+    \column{0.41\textwidth}
+    \begin{itemize}\small
+      \item The three boosting libraries tie: within \R{boosting.spread} AUC
+      \item The \textbf{blend} is best: \R{blend.auc}, \R{delta.best} over the best single model
+      \item The \textbf{EBM}, readable like a scorecard, recovers most of the gap:
+        \R{delta.ebm_scorecard} AUC over the scorecard
+      \item The blend leads the \textbf{scorecard} by \R{delta.scorecard} AUC, far outside the
+        noise (interval \R{delta.scorecard_ci})
+    \end{itemize}
+    \par\vspace{1mm}\footnotesize\muted{Each deck explains why its model lands where it does on
+    this chart.}
+  \end{columns}
+\end{frame}
+
+\begin{script}{1:30}
+\key{Trees tie, the blend wins, the EBM closes most of the gap to the scorecard.}
+\ask{Is a 0.04 AUC gap large?}{Yes. At 80\% approval it means \R{approval.blend.reduction}
+fewer defaults among the approved for the blend, \R{approval.ebm.reduction} for the EBM, at
+the same lending volume.}
+Here is where we end up, on the untouched test split, with 95 percent intervals.
+
+\cue{bottom to top} The scorecard at \R{scorecard.auc}. Then a cluster: TabM, the EBM, and
+the three boosting libraries, all around 0.79. The three boosting libraries are statistically
+indistinguishable: their AUCs are within \R{boosting.spread} of one another, and their
+intervals overlap almost entirely. At the top, the blend, at \R{blend.auc}.
+
+Three messages to carry into the next decks. First, the machine-learning models beat the
+scorecard by about four AUC points, which is far outside the noise. Second, the EBM, which
+is as readable as a scorecard, gets most of that gain: that is the most important result of
+the project. Third, the blend adds a small but real gain over the best single model,
+\R{delta.best} with an interval that excludes zero, because the models make partly different
+mistakes.
+
+Each of the next decks explains one of these dots: how the algorithm works, and why it lands
+where it does. We start with the benchmark, the scorecard.
+\end{script}
+
+\end{document}
